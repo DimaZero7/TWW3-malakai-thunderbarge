@@ -336,14 +336,9 @@ function C.camera_to_seat(f, r, up, seat, lu, fov)
   return string.format("seat %s at %.1f %.1f %.1f; camera %.1f %.1f %.1f fov %s", seat, s.x, s.y, s.z, cx, cy, cz, tostring(fov))
 end
 
--- The nearest living enemy unit. A far target ignores attack_unit (the stock AI does not answer either), so: move there, then attack.
-function C.order()
-  local uc, enemy_alliance = _G.mtb_crew_uc, _G.mtb_crew_enemy
-  if not uc then return "no controller" end
-  local u = C.lord_unit()
-  local up = u:position()
+local function nearest_enemy(up)
   local best, best_d
-  local armies = enemy_alliance:armies()
+  local armies = _G.mtb_crew_enemy:armies()
   for i = 1, armies:count() do
     local us = armies:item(i):units()
     for j = 1, us:count() do
@@ -356,6 +351,53 @@ function C.order()
       end
     end
   end
+  return best, best_d
+end
+
+-- Side-keeping (tools/tests/crew_hire_session.py rail probe, _G.mtb_order_side = {side = 'right' | 'left', dist = metres}): the barge does not
+-- attack; it flies to the point dist metres from the nearest enemy on the line from itself to the enemy, turned so that the enemy is abeam on
+-- that side (the unit's right is (cos b, -sin b) for its bearing b, as C.camera has it), and holds there; the order is given again when the enemy
+-- moved more than 15 m from where it was ordered against. Every poll counts whether the enemy is on that side (its direction within 45 degrees of
+-- the beam) and within dist + 30 m: the summary's proof that the probe's side was the one in the fight.
+function C.order_side()
+  local O, uc = _G.mtb_order_side, _G.mtb_crew_uc
+  local u = C.lord_unit()
+  local up = u:position()
+  local best, best_d = nearest_enemy(up)
+  O.polls = (O.polls or 0) + 1
+  if not best then return "no enemy" end
+  local ep = best:position()
+  local dx, dz = (ep:get_x() - up:get_x()) / best_d, (ep:get_z() - up:get_z()) / best_d
+  local sign = O.side == "left" and -1 or 1
+  local b = u:bearing() * math.pi / 180
+  local rx, rz = math.cos(b) * sign, -math.sin(b) * sign       -- the wanted side's beam of the barge as it is turned now
+  local abeam = dx * rx + dz * rz
+  if abeam > 0.7071 and best_d <= O.dist + 30 then O.good = (O.good or 0) + 1 end
+  O.last = string.format("enemy %.0f m, %s beam cos %.2f", best_d, O.side, abeam)
+  local moved = O.ex and math.sqrt((ep:get_x() - O.ex) ^ 2 + (ep:get_z() - O.ez) ^ 2) or 1e9
+  -- arrived (within 12 m of the goal) with the enemy on the OTHER beam: the order's angle is not the bearing's convention; turn it round once
+  local at_goal = O.gx and math.sqrt((up:get_x() - O.gx) ^ 2 + (up:get_z() - O.gz) ^ 2) < 12
+  if at_goal and abeam < -0.5 and not O.flipped then
+    O.flip, O.flipped, moved = not O.flip, true, 1e9
+  end
+  if moved > 15 then
+    -- the bearing whose side beam points at the enemy: (cos b, -sin b) * sign = (dx, dz)
+    local want = math.atan2(-dz * sign, dx * sign) * 180 / math.pi + (O.flip and 180 or 0)
+    local gx, gz = ep:get_x() - dx * O.dist, ep:get_z() - dz * O.dist
+    uc:goto_location_angle_width(battle_vector:new(gx, ep:get_y(), gz), want, 20, true)
+    O.ex, O.ez, O.gx, O.gz, O.orders = ep:get_x(), ep:get_z(), gx, gz, (O.orders or 0) + 1
+  end
+  return "side " .. O.last
+end
+
+-- The nearest living enemy unit. A far target ignores attack_unit (the stock AI does not answer either), so: move there, then attack.
+function C.order()
+  local uc = _G.mtb_crew_uc
+  if not uc then return "no controller" end
+  if _G.mtb_order_side then return C.order_side() end
+  local u = C.lord_unit()
+  local up = u:position()
+  local best, best_d = nearest_enemy(up)
   if not best then return "no enemy" end
   if best_d > 120 then
     uc:goto_location(best:position(), true)

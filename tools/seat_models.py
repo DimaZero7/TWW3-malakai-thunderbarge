@@ -113,33 +113,10 @@ def pack_tables(files, layouts, names=("battle_personalities", "variants")):
     return out
 
 
-# The test session's probe of Malakai's rail (tools/tests/crew_hire_session.py rail_probe; never in the shipped pack): each tag one change of a
-# hired kind's seat row toward his row (run 20261127-215653: his row carried his weapon and never fired, the crossbows beside him did).
-# h: the hero flag on; b: his body (variant); g: his rifle (stats); bg: body and rifle, hero off; bgh: all three = his own row on that seat.
-PROBE_TAGS = {"h": {"hero": True}, "b": {"body": True}, "g": {"gun": True}, "bg": {"body": True, "gun": True},
-              "bgh": {"body": True, "gun": True, "hero": True}}
-
-
+# The test session's probe of Malakai's rail (tools/tests/crew_hire_session.py PROBE; never in the shipped pack): rows of the session pack's own,
+# each a hired kind's seat row with one or two things of his. Key of such a row:
 def probe_key(tag, row_key):
     return f"mtb_bp_p{tag}_{row_key.removeprefix('mtb_bp_')}"
-
-
-def rail_probe_rows(personalities, kind, spec):
-    """Rows of battle_personalities for the probe: for every seat row of the hired kind (mtb_bp_<kind>_<seat>[_b<level>], read from the pack) one
-    row per PROBE_TAGS, its key probe_key(tag, row). spec: data/crew_options.json malakai_at_rail. Body: his rail variant; rifle: his rail stats
-    row; hero: autonomous_rider_hero. The rows point at rows the pack already has (variant, stats), so they go in a table file of their own."""
-    out = []
-    for row in personalities:
-        if not row["key"].startswith(f"mtb_bp_{kind}_crew_"):
-            continue
-        for tag, change in PROBE_TAGS.items():
-            new = dict(row, key=probe_key(tag, row["key"]), autonomous_rider_hero=bool(change.get("hero")))
-            if change.get("body"):
-                new["variant"] = spec["rail_variant"]
-            if change.get("gun"):
-                new["battle_entity_stats"] = spec["weapon"]["stats"]
-            out.append(new)
-    return out
 
 
 def swap_malakai_variants(tables, rail_rows, helm_row):
@@ -185,11 +162,12 @@ def malakai_problems(models, mk):
 FIRE_TABLES = {"hu3_dlc25_zeppelin01_crew_rifle"}
 FIRE_ANIMS = ("zeppelin_crew_rifle_aim_fire_stand", "zeppelin_crew_rifle_reload", "zeppelin_crew_fire_level")
 HAND_PROP = "be_prop_0"
-# The longest range of a DIRECT-fire gun (trajectory_sight «low») proven on the lower deck's rifle seats: the thunderers' rifle, 145, held in the
-# hands and fired (docs/research/weapon-variants-test.md); the stock Grudge Raker 100. Run 20261127-225138-crew_hire: his on-foot 180 on the lower
-# deck stood every man in the table's non-shooting pose, the rifle docked (data/crew_options.json malakai_at_rail.weapon._projectile_fields).
-# The candidate the next launch checks (tools/tests/crew_hire_session.py PROBE): a range above this fails here, a break restores 180 (rail_range).
-RAIL_DIRECT_RANGE = 145
+# The volley a rail seat's bullet may carry: the crew table's rider fire animations hold 1 FIRE_POS (RIDER_FIRE_LEFT_LEVEL / RIGHT:
+# hu3_zeppelin_crew_fire_level_left_01 / right_01) or 2 (RIDER_FIRE_FORWARD_LEVEL: fire_level_01, the Grudge Raker's volley of 2); his on-foot
+# bullet has shots_per_volley 3 (his own fire animation holds 3 FIRE_POS). Run 20261128-000326: with 3 his seat counted shots while his body stayed
+# in the table's stand pose, never aimed. The candidate the next launch checks (tools/tests/crew_hire_session.py PROBE): a volley above this fails
+# here, a break restores his 3 (rail_volley). The range is his on-foot 180 again: 145 did not bring the aim (same run).
+RAIL_MAX_VOLLEY = 1
 
 
 def fire_problems(tables, mk, models, weapon_key=None):
@@ -213,14 +191,14 @@ def fire_problems(tables, mk, models, weapon_key=None):
             out.append(f"{key} ({side} rail): no rifle of his own to fire: stats {row.get('battle_entity_stats')} -> weapon "
                        f"{stat and stat.get('primary_missile_weapon')} (want {weapon_key or 'a weapon row of ours'} with a projectile)")
         elif "projectiles" in tables:
-            # his bullet: a row of ours (the pack's tables), a direct-fire range the lower deck's seats are proven to fire at (RAIL_DIRECT_RANGE)
+            # his bullet: a row of ours (the pack's tables) whose volley the crew table's fire animations can shoot (RAIL_MAX_VOLLEY)
             p = projectiles.get(weapon["default_projectile"])
             if not p:
-                out.append(f"{key} ({side} rail): the projectile {weapon['default_projectile']} is not a row of ours (his on-foot bullet reaches 180: "
-                           f"the lower deck's seats do not fire it)")
-            elif p.get("trajectory_sight") == "low" and p.get("effective_range", 0) > RAIL_DIRECT_RANGE:
-                out.append(f"{key} ({side} rail): his bullet {p['key']} reaches {p['effective_range']}, a direct-fire range above the "
-                           f"{RAIL_DIRECT_RANGE} proven on the lower deck's rifle seats (run 20261127-225138: at 180 the rifle stayed docked)")
+                out.append(f"{key} ({side} rail): the projectile {weapon['default_projectile']} is not a row of ours (his on-foot bullet fires a "
+                           f"volley of 3: the crew table's fire animations hold 1-2 FIRE_POS)")
+            elif (p.get("shots_per_volley") or 1) > RAIL_MAX_VOLLEY:
+                out.append(f"{key} ({side} rail): his bullet {p['key']} fires a volley of {p['shots_per_volley']}, above the {RAIL_MAX_VOLLEY} the crew "
+                           f"table's rider fire animations hold (run 20261128-000326: with 3 he never left the stand pose)")
         if row.get("man_animations_table") not in FIRE_TABLES:
             out.append(f"{key} ({side} rail): animation table {row.get('man_animations_table')} is not one that fires with the rifle in the hands {sorted(FIRE_TABLES)}")
         m = models.get(key)
@@ -241,14 +219,14 @@ def break_rail_weapon(tables, rail_rows):
     print(f"BROKEN on purpose: {rail_rows} without a weapon")
 
 
-def break_rail_range(tables, weapon_key):
-    """A deliberate break for the checks: his rail bullet back to his on-foot range 180 (the projectile row of ours, every name kept)."""
+def break_rail_volley(tables, weapon_key):
+    """A deliberate break for the checks: his rail bullet back to his on-foot volley of 3 (the projectile row of ours, every name kept)."""
     weapon = next((r for r in tables.get("missile_weapons", []) if r["key"] == weapon_key), None)
     p = weapon and next((r for r in tables.get("projectiles", []) if r["key"] == weapon["default_projectile"]), None)
     if not p:
-        raise SystemExit(f"--break rail_range: no projectile row of ours behind {weapon_key}")
-    p["effective_range"] = 180
-    print(f"BROKEN on purpose: {p['key']} effective_range 180")
+        raise SystemExit(f"--break rail_volley: no projectile row of ours behind {weapon_key}")
+    p["shots_per_volley"] = 3
+    print(f"BROKEN on purpose: {p['key']} shots_per_volley 3")
 
 
 def short(x):

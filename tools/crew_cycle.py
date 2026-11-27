@@ -401,6 +401,11 @@ class Session:
         result["seat_shots"] = self.seat_shots(label, spec.get("seat_shots") or [], 1.5)
         self.plain("bm:end_current_battle_phase(); return 1", 5)
         time.sleep(3)
+        if spec.get("order_side"):
+            # the barge keeps the nearest enemy abeam on one side instead of attacking it (tools/tests/crew_lib.lua C.order_side; the rail probe);
+            # set before the fight's script, whose first C.order() then already keeps the side
+            o = spec["order_side"]
+            self.log("order side", self.plain(f"_G.mtb_order_side = {{side = '{o['side']}', dist = {float(o['dist'])}}}; return 1", 5)["result"])
         self.log("fight", self.lua((TESTS / "crew_fight.lua").read_text(encoding="utf-8"), 10)["result"])
         if "abilities" in spec:     # the unit's abilities, as the battle has them: is the harpoon there
             read = str(self.plain((TESTS / "battle_read.lua").read_text(encoding="utf-8"), 15)["result"])
@@ -520,6 +525,11 @@ class Session:
                                                    "note": "no counted shot of this seat by the fight's end: taken then, NOT at a shot"}
             finally:
                 self.lua("bm:modify_battle_speed(3); return 1", 8)
+        if spec.get("order_side"):
+            result["order_side"] = str(self.plain("local O = _G.mtb_order_side or {}; return string.format('polls %d, enemy abeam on the %s within "
+                                                  "%.0f m in %d, orders %d, turned round %s, last: %s', O.polls or 0, tostring(O.side), (O.dist or 0) + 30, "
+                                                  "O.good or 0, O.orders or 0, tostring(O.flipped or false), tostring(O.last))", 8)["result"])
+            self.log("order side", result["order_side"])
         (self.dir / f"stats_{label}.txt").write_text("\n".join(stats), encoding="utf-8")
         self.log("end", stats[-1] if stats else "-")
         result["sim_rate"] = self.sim_rate(sim_start, started)      # battle seconds per real second; 3 is the speed asked for

@@ -312,10 +312,10 @@ def main(argv=None):
     ap.add_argument("--rows", default=str(tree_port.ROWS))
     ap.add_argument("--vectors", action="store_true", help="also the page's vectors on the pack's Lua (node tools/tests/vectors_export.mjs, py -3.10 tools/lua_vectors.py; about 3 min) and the "
                     "screen's drawing (node tools/tests/ui_dump_export.mjs, py -3.10 tools/ui_layout_check.py; about 2 min more)")
-    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon", "rail_range"], default=None,
+    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon", "rail_volley"], default=None,
                     help="swap_models: Malakai's rail rows and the helm's crew row swap their variants (names kept), to show the model check catching it; "
-                         "no_rail_weapon: his rail rows lose their weapon, to show the fire check catching it; rail_range: his rail bullet back to his "
-                         "on-foot range 180 (the lower deck's seats stood him with the rifle docked), to show the range check catching it")
+                         "no_rail_weapon: his rail rows lose their weapon, to show the fire check catching it; rail_volley: his rail bullet back to his "
+                         "on-foot volley of 3 (the crew table's fire animations hold 1-2 FIRE_POS; with 3 he never aimed), to show the volley check catching it")
     args = ap.parse_args(argv)
     files, _ = pfh5.read_pack(Path(args.pack).read_bytes())
     tree_rows = json.loads(Path(args.rows).read_text(encoding="utf-8"))
@@ -330,8 +330,8 @@ def main(argv=None):
         seat_models.swap_malakai_variants(t, [f"mtb_bp_malakai_rail_{side}" for side in rail["seats"]], rail["helm_crew"])
     if args.broken == "no_rail_weapon":
         seat_models.break_rail_weapon(t, [f"mtb_bp_malakai_rail_{side}" for side in CONFIG["malakai_at_rail"]["seats"]])
-    if args.broken == "rail_range":
-        seat_models.break_rail_range(t, CONFIG["malakai_at_rail"]["weapon"]["key"])
+    if args.broken == "rail_volley":
+        seat_models.break_rail_volley(t, CONFIG["malakai_at_rail"]["weapon"]["key"])
     stock = build.game_tables()
     loc = loc_read(files[f"text{SEP}db{SEP}tww3_mtb.loc"])
     # 0. the author's tree
@@ -481,12 +481,11 @@ def main(argv=None):
         want_fields = dict(gun.get("weapon_fields", {}), **({"default_projectile": gun["projectile"]} if gun.get("projectile_fields") else {}))
         if not on_foot or {k: v for k, v in weapons.get(gun["key"], {}).items() if k != "key"} != {k: v for k, v in on_foot.items() if k != "key"} | want_fields:
             fail(f"malakai_at_rail: {gun['key']} is not a copy of his on-foot rifle {gun['from']} (with {want_fields})")
-        # his bullet: his on-foot one, every field but projectile_fields (the range the lower deck's seats fire at: tools/seat_models.py RAIL_DIRECT_RANGE)
+        # his bullet: his on-foot one, every field but projectile_fields (his volley: tools/seat_models.py RAIL_MAX_VOLLEY)
         if gun.get("projectile_fields") and on_foot:
             stock_p = next((r for r in stock["projectiles"] if r["key"] == on_foot["default_projectile"]), {})
             own_p = next((r for r in t["projectiles"] if r["key"] == gun["projectile"]), None)
-            if not own_p or {k: v for k, v in own_p.items() if k not in ("key", "effective_range")} != {k: v for k, v in stock_p.items() if k not in ("key", "effective_range")} \
-                    | {k: v for k, v in gun["projectile_fields"].items() if k != "effective_range"}:
+            if not own_p or {k: v for k, v in own_p.items() if k != "key"} != {k: v for k, v in stock_p.items() if k != "key"} | gun["projectile_fields"]:
                 fail(f"malakai_at_rail: {gun['projectile']} is not his on-foot bullet {on_foot['default_projectile']} with {gun['projectile_fields']}")
         if not weapons.get(gun["key"], {}).get("audio_type") or weapons[gun["key"]]["audio_type"] == "none":
             fail(f"malakai_at_rail: {gun['key']} has no shot sound: the crew's fire animations carry none")
