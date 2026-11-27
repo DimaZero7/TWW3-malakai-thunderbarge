@@ -319,4 +319,119 @@ function Fake.new(config, sim)
     return G
 end
 
+-- The campaign around the screen (src/tww3_mtb_ship_screen.lua) for tools/ui_layout_check.py: core's listeners (each with its condition) and
+-- real-time timers on a clock of its own, the ui manager's open panels (lib_campaign_ui.lua panels_open, set by PanelOpenedCampaign /
+-- PanelClosedCampaign), the game's events panel, and the game's moments in the order the game gives them:
+--   incident(key)   IncidentOccuredEvent first, with the events panel not up yet; then the events panel up (the manager's flag, Visible) and
+--                   PanelOpenedCampaign 'events'. Run 20261127-215653-crew_hire, S4.5: the mod's log at 22:02:43 has the incident's own line
+--                   first and «closed: a panel of the game opened: events» right after it, in the same second (the old screen closed there).
+--   dilemma(key)    DilemmaIssuedEvent; the events panel up with a dilemma's layout (CampaignUI.DoesEventTypeRequireResponse true);
+--                   PanelOpenedCampaign 'events'
+--   answer()        the player's answer: the events panel gone, its flag off, PanelClosedCampaign 'events'
+--   dealt()         the game deals with the message on its own (a newer one, the turn's end): its flag off and PanelClosedCampaign 'events';
+--                   the component left as it is (hidden by the panel: shown by nobody)
+--   blocker()       src/tww3_mtb_game.lua G.blocker over this: 'dilemma', else 'event' (flag and Visible), else the modal set by set_modal
+--   advance(ms)     the clock: every timer due runs (a one-shot once, a repeating one each period); timers[name] the repeating ones
+-- opts: {root = the fake root, events = the events component (fake_uic), dilemma = a component standing for the dilemma's layout}
+function Fake.campaign(opts)
+    local C = {listeners = {}, timers = {}, pending = {}, panels = {}, fired = {}, now = 0}
+    local list = {}             -- the listeners in the order added: {name, event, cond, fn, persist}
+    local periods = {}
+    local requires, modal = false, nil
+    local events, dilemmaLayout = opts.events, opts.dilemma
+    C.core = {
+        get_ui_root = function() return opts.root end,
+        get_tm = function() return C.tm end,
+        add_listener = function(_, name, event, cond, fn, persist)
+            list[#list + 1] = {name = name, event = event, cond = cond, fn = fn, persist = persist ~= false}
+            C.listeners[name] = true
+        end,
+        remove_listener = function(_, name)
+            local keep = {}
+            for _, l in ipairs(list) do if l.name ~= name then keep[#keep + 1] = l end end
+            list = keep
+            C.listeners[name] = nil
+        end,
+    }
+    C.tm = {
+        repeat_real_callback = function(_, fn, ms, name) C.timers[name] = fn; periods[name] = {ms = ms, at = C.now + ms} end,
+        real_callback = function(_, fn, ms, name) C.pending[#C.pending + 1] = {fn = fn, at = C.now + (ms or 0), name = name} end,
+        remove_real_callback = function(_, name)
+            C.timers[name], periods[name] = nil, nil
+            local keep = {}
+            for _, p in ipairs(C.pending) do if p.name ~= name then keep[#keep + 1] = p end end
+            C.pending = keep
+        end,
+    }
+    -- the game's event to every listener whose condition holds (a copy of the list: a listener may remove listeners)
+    function C.fire(event, ctx)
+        ctx = ctx or {}
+        C.fired[#C.fired + 1] = event .. (ctx.string and (' ' .. ctx.string) or '')
+        local now = {}
+        for _, l in ipairs(list) do if l.event == event then now[#now + 1] = l end end
+        for _, l in ipairs(now) do
+            local ok = l.cond == true or (type(l.cond) == 'function' and l.cond(ctx))
+            if ok then
+                if not l.persist then C.core.remove_listener(nil, l.name) end
+                l.fn(ctx)
+            end
+        end
+    end
+    function C.advance(ms)
+        local stop = C.now + ms
+        while true do
+            local nextAt, which, kind = nil, nil, nil
+            for i, p in ipairs(C.pending) do if p.at <= stop and (not nextAt or p.at < nextAt) then nextAt, which, kind = p.at, i, 'once' end end
+            for name, p in pairs(periods) do if p.at <= stop and (not nextAt or p.at < nextAt) then nextAt, which, kind = p.at, name, 'repeat' end end
+            if not nextAt then break end
+            C.now = nextAt
+            if kind == 'once' then
+                local p = table.remove(C.pending, which)
+                p.fn()
+            else
+                local p = periods[which]
+                p.at = p.at + p.ms
+                C.timers[which]()
+            end
+        end
+        C.now = stop
+    end
+    local function up(on, layout)
+        if events then events:SetVisible(on) end
+        if dilemmaLayout then dilemmaLayout:SetVisible(layout == 'dilemma') end
+    end
+    function C.incident(key)
+        C.fire('IncidentOccuredEvent', {string = key})
+        up(true, 'incident')
+        C.panels.events = true
+        C.fire('PanelOpenedCampaign', {string = 'events'})
+    end
+    function C.dilemma(key)
+        C.fire('DilemmaIssuedEvent', {string = key})
+        requires = true
+        up(true, 'dilemma')
+        C.panels.events = true
+        C.fire('PanelOpenedCampaign', {string = 'events'})
+    end
+    function C.answer()
+        requires = false
+        up(false)
+        C.panels.events = false
+        C.fire('PanelClosedCampaign', {string = 'events'})
+    end
+    function C.dealt()
+        requires = false
+        C.panels.events = false
+        C.fire('PanelClosedCampaign', {string = 'events'})
+    end
+    function C.set_modal(m) modal = m end
+    function C.blocker()
+        if modal and modal ~= 'event' then return modal end
+        if requires or (dilemmaLayout and dilemmaLayout:Visible() and events and events:Visible()) then return 'dilemma' end
+        if C.panels.events and events and events:Visible() then return 'event' end
+        return modal
+    end
+    return C
+end
+
 return Fake

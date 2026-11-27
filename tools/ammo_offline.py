@@ -262,6 +262,9 @@ def main():
     check("malakai: his shots are his, not the riflemen's", w.get("tww3_mtb_ammo.read().malakai.shots") == 3 and w.get("tww3_mtb_ammo.read().rifles.shots") == 1,
           w.get("tww3_mtb_ammo.report()"))
     check("malakai: the report line keeps him apart", "malakai rail " in w.get("tww3_mtb_ammo.report()") and " shots 3 " in w.get("tww3_mtb_ammo.report()"))
+    check("each armed seat's own count (his 3, the rifleman's 1, a seat that never fired 0)", w.get("tww3_mtb_ammo.seat_shots.ap_crew_right_1") == 3
+          and w.get("tww3_mtb_ammo.seat_shots.ap_crew_left_0") == 1 and w.get("tww3_mtb_ammo.seat_shots.ap_crew_left_1") == 0
+          and "ap_crew_right_1=malakai:3" in w.get("tww3_mtb_ammo.seat_report()"), w.get("tww3_mtb_ammo.seat_report()"))
     w.lua.execute('tww3_mtb_ammo.set_ammo("rifles", 0)')
     w.tick()
     check("malakai: the riflemen dry, he is not", w.get(f"mem.{his}[0x30]") is False and w.get("mem.mtb_w_rifles_stock[0x30]") is True)
@@ -284,6 +287,17 @@ def main():
     w.load()
     check("malakai: his rifle on another seat: off", w.get("tww3_mtb_ammo.status").startswith("off:") and "seat ap_crew_left_0 with a weapon of malakai" in w.get("tww3_mtb_ammo.status")
           and w.get("mem.bu[0x3d90]") == 1160, w.get("tww3_mtb_ammo.status"))
+
+    # a test session's probe (tools/tests/crew_hire_session.py rail_probe): his weapon on seats it names in the registry is counted in his group, per seat
+    w = World(source, STOCK)
+    w.run('mem.st_rifles0[0x20] = "' + his + '"; mem.st_rifles7[0x20] = "' + his + '"; '
+          'core = {svr_load_string = function(_, k) if k == "mtb_ammo_probe_seats" then return "ap_crew_left_0, ap_crew_upper_9" end return "1" end}')
+    w.load()
+    w.run(f'S("q1", 0xc0, 0); S("q1", 0x11c, 0); S("q1", 0x20, "rifles0"); S("q1", 0x90, "{his}_proj"); table.insert(mem.mgr[0x10], "q1"); mem.bu[0x3d90] = mem.bu[0x3d90] - 1')
+    w.tick()
+    check("probe: his rifle on a named seat runs, counted in his group and on that seat", w.get("tww3_mtb_ammo.status") == "running"
+          and w.get("tww3_mtb_ammo.read().malakai.shots") == 1 and w.get("tww3_mtb_ammo.seat_shots.ap_crew_left_0") == 1
+          and w.get("tww3_mtb_ammo.seat_shots.ap_crew_right_1") == 0, f'{w.get("tww3_mtb_ammo.status")} {w.get("tww3_mtb_ammo.seat_report()")}')
 
     print("failed:", check.failed)
     return 1 if check.failed else 0

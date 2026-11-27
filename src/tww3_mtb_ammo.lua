@@ -14,6 +14,10 @@
 --   tww3_mtb_ammo.read()                  {group = {ammo, start, shots, dry_at, last_shot, after_dry}}
 --   tww3_mtb_ammo.report()                the same as a line
 --   tww3_mtb_ammo.set_ammo(group, n)      for tests: a new start value, a dry group fires again
+--   tww3_mtb_ammo.seat_shots              {seat = shots}: every armed seat's own count (0 when it never fired), for the tests
+--   tww3_mtb_ammo.seat_report()           the same as a line «seat=group:N ...»
+-- A test session may put men with our weapons on seats outside their group (tools/tests/crew_hire_session.py rail_probe): it names those seats
+-- in the registry string 'mtb_ammo_probe_seats' (comma separated) before the battle; nothing else reads it, empty in a normal game.
 --   tww3_mtb_ammo.status                  'waiting', 'running', 'off: <reason>'
 local CONFIG = {} --@CONFIG@
 
@@ -33,7 +37,8 @@ local DB_ROOT = '48 8B 0D ?? ?? ?? ?? 4C 8B C0 48 8B 91 ?? ?? ?? ?? 48 8B CB E8 
 local TABLE_MARK = '48 8D 41 28 48 89 02 48 8B 41 58 49 89 00 C3'
 local TABLE_SLOTS, TABLE_SLOT_SIZE = 1812, 0x38
 
-local M = {status = 'waiting', polls = 0, engine = 0, counted = 0, ms_sum = 0, ms_max = 0, listed = 0, states = {}, others = {}, log_lines = {}, patterns = {root = DB_ROOT, mark = TABLE_MARK}}
+local M = {status = 'waiting', polls = 0, engine = 0, counted = 0, ms_sum = 0, ms_max = 0, listed = 0, states = {}, others = {}, log_lines = {}, patterns = {root = DB_ROOT, mark = TABLE_MARK},
+           seat_shots = {}, seat_groups = {}, probe_seats = {}}
 _G.tww3_mtb_ammo = M
 
 local mr, bu
@@ -185,8 +190,14 @@ local function attach(unit)
     local cargo = ok_mod and saved_mod or 1
     if cargo < 1 or cargo > 3 then cargo = 1 end
     M.cargo = cargo
+    -- a test session's seats (see the head): any of our weapons may stand there, counted in its own group
+    local probe = {}
+    local ok_probe, probe_text = pcall(function() return core:svr_load_string('mtb_ammo_probe_seats') end)
+    if ok_probe and type(probe_text) == 'string' then
+        for name in string.gmatch(probe_text, '[^,%s]+') do probe[name] = true end
+    end
     local data = mr.read_pointer(bu, UNIT_RIDERS + 8)
-    local found_groups, found_men, found_records = {}, {}, {}
+    local found_groups, found_men, found_records, found_seats = {}, {}, {}, {}
     for i = 0, size - 1 do
         local man = mr.read_pointer(data, i * 8)
         local seat = mr.read_pointer(man, MAN_SEAT)
@@ -200,7 +211,7 @@ local function attach(unit)
             local name = mr.read_string(mr.read_pointer(seat, SEAT_NAME), 0)
             -- a group's own seats (Malakai's rifle at the rail: a group of its own on a rifle seat) or the seats of its crew group
             local own_seat = known.spec.seats and known.spec.seats[name]
-            if not own_seat and CONFIG.seat_group[name] ~= known.group then error('seat ' .. name .. ' with a weapon of ' .. known.group) end
+            if not own_seat and not probe[name] and CONFIG.seat_group[name] ~= known.group then error('seat ' .. name .. ' with a weapon of ' .. known.group) end
             local group = found_groups[known.group]
             if group and group.option ~= known.option then error('two options in ' .. known.group) end
             if not group then
@@ -217,12 +228,15 @@ local function attach(unit)
                 end
                 found_groups[known.group] = group
             end
-            found_men[man] = {group = known.group, units = 0, spent = 0}
+            found_men[man] = {group = known.group, units = 0, spent = 0, seat = name}
+            found_seats[name] = known.group
         end
     end
     -- Every check passed: the only writes that change anything.
     stock_secondary = secondary
     groups, men, records, live = found_groups, found_men, found_records, {}
+    M.seat_shots, M.seat_groups, M.probe_seats = {}, found_seats, probe
+    for name in pairs(found_seats) do M.seat_shots[name] = 0 end
     for _, group in pairs(groups) do set_rows(group.rows, false) end
     -- All zero: the game's full refill copies the maximum into the current value.
     write_pool(SECONDARY, {0, 0, 0, 0})
@@ -248,6 +262,7 @@ local function count_shot(man_state, per_shot, t)
     local new = spent - man_state.spent
     if new <= 0 then return end
     man_state.spent = spent
+    if man_state.seat then M.seat_shots[man_state.seat] = (M.seat_shots[man_state.seat] or 0) + new end
     local group = groups[man_state.group]
     group.shots = group.shots + new
     M.counted = M.counted + new
@@ -283,6 +298,7 @@ local function read_list(t)
                             -- Not the weapon's own projectile: what a shell breaks into, or an ability.
                             local name = man_state.group
                             M.others[name] = (M.others[name] or 0) + 1
+                            if man_state.seat then M.others[man_state.seat] = (M.others[man_state.seat] or 0) + 1 end
                         end
                     end
                 end
@@ -369,6 +385,13 @@ function M.report()
     return string.format('%s | t %.1f pool %d counted %d engine %d polls %d ms %.2f/%.1f list %d states %s others %s', table.concat(parts, ' | '), now(),
         bu and mr.read_int32(bu, PRIMARY) or -1, M.counted, M.engine, M.polls, M.polls > 0 and M.ms_sum / M.polls or 0, M.ms_max, M.listed,
         table.concat(states, ','), table.concat(others, ','))
+end
+
+function M.seat_report()
+    local parts = {}
+    for name, n in pairs(M.seat_shots) do parts[#parts + 1] = name .. '=' .. tostring(M.seat_groups[name]) .. ':' .. n end
+    table.sort(parts)
+    return table.concat(parts, ' ')
 end
 
 function M.set_ammo(key, value)

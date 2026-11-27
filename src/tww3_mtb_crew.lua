@@ -253,6 +253,13 @@ function M.seat_plan(choice)
     elseif CONFIG.malakai and new_panel() and profile() == 'player' then
         wanted[CONFIG.malakai.helm_seat] = CONFIG.malakai.helm_own      -- back at the helm (the seat list lives until the game closes)
     end
+    -- A test session's rows on some seats of the plan (tools/tests/crew_hire_session.py rail_probe, {seat = battle_personalities key}): nil in a
+    -- game; set by the session's Lua for one battle, gone when the campaign Lua restarts after it. Only seats the plan already has.
+    if M.probe_seats then
+        for seat, key in pairs(M.probe_seats) do
+            if wanted[seat] then wanted[seat] = key end
+        end
+    end
     return wanted
 end
 

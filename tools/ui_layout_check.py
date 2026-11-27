@@ -486,25 +486,29 @@ def main(argv=None):
     if not args.only:
         screen = lua.eval("""function(Screen, UI, Uic, Ship, CM, FakeGame, FakeUIC, config, cfg, layouts)
             local E = FakeUIC.engine{layouts = layouts, measures = {}, w = 1600, h = 900}
-            local saved = {UIComponent = UIComponent, core = core, cm = cm, find_uicomponent = find_uicomponent}
-            local listeners, timers, log = {}, {}, {}
+            local saved = {UIComponent = UIComponent, core = core, cm = cm, find_uicomponent = find_uicomponent, campaign = _G.tww3_mtb_campaign}
+            local log = {}
             UIComponent = function(x) return x end
-            local tm = {repeat_real_callback = function(_, fn, ms, name) timers[name] = fn end, real_callback = function(_, fn) fn() end,
-                        remove_real_callback = function(_, name) timers[name] = nil end}
-            core = {get_ui_root = function() return E.root end, get_tm = function() return tm end,
-                    add_listener = function(_, name) listeners[name] = true end, remove_listener = function(_, name) listeners[name] = nil end}
-            cm = {steal_escape_key_with_callback = function() end, release_escape_key_with_callback = function() end}
             local advisor = E.root:CreateComponent('advice_interface', 'image')
             local radar = E.root:CreateComponent('radar_things', 'image')
-            -- the game's events panel (a plain event message) and the stock horde tabs (units_panel > main_units_panel > tabgroup > ...)
+            -- the game's events panel (a plain event message; a dilemma's layout in it) and the stock horde tabs (units_panel > main_units_panel >
+            -- tabgroup > ...)
             local events = E.root:CreateComponent('events', 'image')
             events:SetVisible(false)
+            local dilemmaLayout = events:CreateComponent('dilemma_active', 'image')
+            dilemmaLayout:SetVisible(false)
+            -- the campaign: listeners with their conditions, timers on a clock, the game's moments in the game's order (tools/tests/fake_game.lua)
+            local C = FakeGame.campaign{root = E.root, events = events, dilemma = dilemmaLayout}
+            core = C.core
+            local listeners, timers = C.listeners, C.timers
+            cm = {steal_escape_key_with_callback = function() end, release_escape_key_with_callback = function() end}
+            _G.tww3_mtb_campaign = {file_log = function(t) log[#log + 1] = tostring(t) end}
             local tabHorde = E.root:CreateComponent('tab_horde_buildings', 'image')
             local tabArmy = E.root:CreateComponent('tab_army', 'image')
             tabHorde:SetState('active'); tabArmy:SetState('selected')
-            local armyClicks = 0
-            tabArmy.SimulateLClick = function(self) armyClicks = armyClicks + 1; self:SetState('selected'); tabHorde:SetState('active') end
-            local found = {advice_interface = advisor, radar_things = radar, events = events, tab_horde_buildings = tabHorde, tab_army = tabArmy}
+            local armyClicks, armyTakes = 0, true
+            tabArmy.SimulateLClick = function(self) armyClicks = armyClicks + 1; if armyTakes then self:SetState('selected'); tabHorde:SetState('active') end end
+            local found = {advice_interface = advisor, radar_things = radar, events = events, tab_horde_buildings = tabHorde, tab_army = tabArmy, dilemma_active = dilemmaLayout}
             -- by the last name of the path, as the game's search ends there
             find_uicomponent = function(_, ...) local path = {...}; return found[path[#path]] end
             local function count(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return n end
@@ -517,6 +521,8 @@ def main(argv=None):
                                   if broken then error('the game is not ready') end
                                   local g = FakeGame.new(c, {turn = 1, gold = 6000, income = 0, built = {}})
                                   g.malakai_selected = function() return selected end
+                                  -- the game's moments from the campaign's own state (its events panel, a dilemma), as the adapter reads them
+                                  g.blocker, g.set_modal = C.blocker, C.set_modal
                                   return g
                               end, load = function() return {} end, save = function() end}
                 local mods = {tww3_mtb_ship = Ship, tww3_mtb_crew_model = CM, tww3_mtb_ship_config = config, tww3_mtb_ship_ui_config = cfg,
@@ -541,9 +547,19 @@ def main(argv=None):
                 selected = true
                 if timers['mtb_ship_horde_tab'] then timers['mtb_ship_horde_tab']() end
                 r.horde_tab_again = tabHorde.visible == false and armyClicks == 1
-                -- a plain event message up: the panel opens over it and hides it (A.1, 27.11.2026)
-                Screen.game.set_modal('event')
-                events:SetVisible(true)
+                -- the stock tab hidden while it reports itself selected and the army's click does not take: clicked a few times, not every 100 ms
+                armyTakes = false
+                local clicksBefore = armyClicks
+                tabHorde:SetVisible(true); tabHorde:SetState('selected'); tabArmy:SetState('active')
+                for _ = 1, 20 do if timers['mtb_ship_horde_tab'] then timers['mtb_ship_horde_tab']() end end
+                r.horde_clicks = armyClicks - clicksBefore
+                r.horde_clicks_bounded = armyClicks - clicksBefore <= 3 and tabHorde.visible == false
+                armyTakes = true
+                tabHorde:SetState('active'); tabArmy:SetState('selected')
+                if timers['mtb_ship_horde_tab'] then timers['mtb_ship_horde_tab']() end
+                -- a plain event message up (an incident in the game's order, the panel closed): the panel opens over it and hides it (A.1, 27.11.2026)
+                C.incident('wh3_main_incident_rifts_close_soon')
+                C.advance(10)
                 r.opened = Screen.open()
                 r.event_under = events.visible == false
                 r.made = Screen.ui.count
@@ -554,14 +570,13 @@ def main(argv=None):
                 Screen.hover('mtb_tree_node_0')
                 local tip = Screen.panel.view.tree[1].info.tip
                 r.tip_shown = tip.visible == true
-                Screen.close()
+                Screen.click('mtb_ship_close')
                 r.closed_hidden = Screen.root.uic.visible == false and Screen.is_open() == false
                 r.tip_after_close = tip.visible
                 r.advisor_back = advisor.visible
                 r.hud_back = radar.visible
                 r.event_back = events.visible == true
-                Screen.game.set_modal(nil)
-                events:SetVisible(false)
+                C.answer()
                 r.listeners_after_close = panelOnly(listeners)
                 r.timers_after_close = panelOnly(timers)
                 r.horde_watch_kept = timers['mtb_ship_horde_tab'] ~= nil
@@ -574,16 +589,51 @@ def main(argv=None):
                 r.reused = Screen.reused
                 r.shown_again = Screen.root.uic.visible == true
                 r.timers_again = count(timers)
-                -- a message that comes up while the panel is open (an incident: the watch finds its panel a moment later): hidden, the panel stays;
-                -- a dilemma after it closes the panel, and the message is back
-                Screen.game.set_modal('event')
-                events:SetVisible(true)
-                if timers['mtb_ship_screen_watch'] then timers['mtb_ship_screen_watch']() end
+                -- S4.5 as the game gives it (run 20261127-215653-crew_hire): an incident while the panel is open: IncidentOccuredEvent, then its
+                -- events panel up and PanelOpenedCampaign 'events'. The panel stays; the message hidden within 0.5 s
+                C.advance(300)
+                C.incident('wh3_main_incident_rifts_close_soon')
+                r.incident_kept_open = Screen.is_open() == true
+                C.advance(500)
                 r.event_later_under = events.visible == false and Screen.is_open() == true
-                Screen.game.set_modal('dilemma')
-                if timers['mtb_ship_screen_watch'] then timers['mtb_ship_screen_watch']() end
-                r.dilemma_closes = Screen.is_open() == false and events.visible == true
-                Screen.game.set_modal(nil)
+                -- the game shows it again by itself: the watch hides it again
+                events:SetVisible(true)
+                C.advance(300)
+                r.event_rehidden = events.visible == false and Screen.is_open() == true
+                -- the game deals with the hidden message (its events panel closed a while after the hide): the cross does not bring it back
+                C.advance(300)
+                C.dealt()
+                Screen.click('mtb_ship_close')
+                r.dealt_not_back = events.visible == false and Screen.is_open() == false
+                -- the game's PanelClosedCampaign right after the panel's own hide (before a watch tick: not the game dealing with it): the message back
+                r.reopened_echo = Screen.open()
+                C.incident('wh3_main_incident_rifts_close_soon')
+                C.dealt()
+                C.advance(300)
+                C.panels.events = true
+                Screen.click('mtb_ship_close')
+                r.echo_back = events.visible == true
+                C.answer()
+                -- a dilemma with the panel open over a hidden message: the panel closes, the dilemma on the screen
+                r.reopened_dilemma = Screen.open()
+                C.incident('wh3_main_incident_rifts_close_soon')
+                C.advance(300)
+                C.dilemma('wh3_main_minor_cult_loan')
+                r.dilemma_closes = Screen.is_open() == false and events.visible == true and dilemmaLayout.visible == true
+                C.answer()
+                C.advance(300)
+                -- every close in the log names its reason and the game's blocker at that moment
+                local closes, named = 0, 0
+                for _, l in ipairs(log) do
+                    if (string.find_lua or string.find)(l, '] closed', 1, true) then
+                        closes = closes + 1
+                        if (string.find_lua or string.find)(l, "the game's blocker: ", 1, true) then named = named + 1 end
+                    end
+                end
+                r.close_lines = closes
+                r.close_lines_named = closes > 0 and closes == named
+                r.log = table.concat(log, ' | ')
+                r.fired = table.concat(C.fired, ', ')
                 -- the panel not working: the stock tab back for the player
                 Screen.horde_tab(false)
                 r.horde_tab_back = tabHorde.visible == true and timers['mtb_ship_horde_tab'] == nil
@@ -591,6 +641,7 @@ def main(argv=None):
                 return r
             end)
             UIComponent, core, cm, find_uicomponent = saved.UIComponent, saved.core, saved.cm, saved.find_uicomponent
+            _G.tww3_mtb_campaign = saved.campaign
             if not ok then error(res) end
             return res
         end""")
@@ -600,12 +651,17 @@ def main(argv=None):
                     "tip_after_close": False, "advisor_back": True, "hud_hidden": True, "hud_back": True, "listeners_after_close": 0, "timers_after_close": 0, "reopened": True, "reused": True,
                     "shown_again": True, "horde_watch_after_failed_start": False, "horde_watch": True, "horde_tab_hidden": True, "horde_tab_other_kept": True,
                     "horde_tab_again": True, "event_under": True, "event_back": True, "horde_watch_kept": True, "event_later_under": True, "dilemma_closes": True,
-                    "horde_tab_back": True}
+                    "horde_tab_back": True, "horde_clicks_bounded": True, "incident_kept_open": True, "event_rehidden": True, "dealt_not_back": True,
+                    "reopened_echo": True, "echo_back": True, "reopened_dilemma": True, "close_lines_named": True}
             bad = [f"{k}: {r.get(k)!r}, expected {v!r}" for k, v in want.items() if r.get(k) != v]
             if r.get("timers_again") != r.get("timers"):
                 bad.append(f"timers after the reopen {r.get('timers_again')}, at the first open {r.get('timers')}")
+            if bad:
+                bad.append(f"the army tab's clicks while it did not take: {r.get('horde_clicks')}")
+                bad.append(f"the game's events in the campaign fake: {r.get('fired')}")
+                bad.append(f"the screen's log: {r.get('log')}")
             total_diffs += len(bad)
-            show(f"the screen (src/tww3_mtb_ship_screen.lua): a failed start, the stock horde tab hidden, open over an event message, hover, close, reopen, a message later, a dilemma: {len(bad)} problems, {r.get('made')} components at the opening, "
+            show(f"the screen (src/tww3_mtb_ship_screen.lua): a failed start, the stock horde tab hidden, open over an event message, hover, close, reopen, an incident in the game's order, a message the game dealt with, a dilemma: {len(bad)} problems, {r.get('made')} components at the opening, "
                  f"{r.get('reopen_calls')} calls into the game's UIComponent to show it again", bad)
         except lupa51.LuaError as e:
             total_diffs += 1

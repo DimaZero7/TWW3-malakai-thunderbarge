@@ -21,7 +21,7 @@ local LAYOUTS = 'ui/tww3_mtb/'
 local ROOT = 'mtb_ship_screen'
 local ESCAPE = 'mtb_ship_escape'
 local LISTENERS = {'tww3_mtb_ship_click', 'tww3_mtb_ship_hover', 'tww3_mtb_ship_turn_end', 'tww3_mtb_ship_panel', 'tww3_mtb_ship_advice',
-                   'tww3_mtb_ship_battle', 'tww3_mtb_ship_dilemma', 'tww3_mtb_ship_incident'}
+                   'tww3_mtb_ship_battle', 'tww3_mtb_ship_dilemma', 'tww3_mtb_ship_incident', 'tww3_mtb_ship_events_closed'}
 -- the stock horde tab of buildings, hidden for the whole session while the panel works (docs/design/port-to-game.md, stage 4)
 local HORDE_TAB = 'mtb_ship_horde_tab'
 local HORDE_TAB_MS = 100
@@ -30,6 +30,8 @@ local WATCH = 'mtb_ship_screen_watch'           -- the timer that looks for the 
 local WATCH_MS = 250
 local READ = 'mtb_ship_screen_report_read'      -- the timer after which the turn's report counts as seen
 local READ_MS = 1000
+local COVER_AGAIN = 'mtb_ship_screen_cover_again'   -- the game's events panel looked at again a moment after its PanelOpenedCampaign
+local COVER_AGAIN_MS = 100
 local function button()
     local ok, b = pcall(function() return _G.tww3_mtb_crew_ui end)
     if ok and b and b.refresh_button then pcall(b.refresh_button) end
@@ -138,19 +140,44 @@ function S.horde_tab(on)
     log('the stock horde tab: hidden while the panel works')
 end
 
--- The game's plain event message under the open panel: hidden while it is open, back on close (src/tww3_mtb_ship_uic.lua hide_event_message)
+-- The game's plain event message under the open panel: hidden while it is open, back on close (src/tww3_mtb_ship_uic.lua hide_event_message).
+-- Only what this panel hid comes back, and only while the game still has it: the game's PanelClosedCampaign 'events' after the hide (the
+-- manager's own flag, lib_campaign_ui.lua panels_open) means the game dealt with it meanwhile (a newer message, the turn's end), and a hidden
+-- message the game closed is not shown again. Such a close before the watch's next tick (250 ms) after the hide is taken as an echo of the
+-- panel's own SetVisible(false), not as the game's dealing: not proven in the game whether hiding the component makes the game send it (logged).
 local covered = {}
+local coverTicks = 0            -- the watch's ticks since the last hide
+local coverGone = false         -- the game closed its events panel while the message was hidden
 function S.cover_message()
     if not (S.shown and S.ui) then return false end
     local restore = S.ui.ENGINE.hide_event_message()
-    if restore then covered[#covered + 1] = restore end
+    if restore then covered[#covered + 1] = restore; coverTicks = 0; coverGone = false end
     return restore ~= nil
 end
 local function uncover()
-    local list = covered
-    covered = {}
-    for _, restore in ipairs(list) do restore() end
-    if #list > 0 then log('the event message shown again') end
+    local list, gone = covered, coverGone
+    covered, coverGone = {}, false
+    if #list == 0 then return end
+    if gone then log('the event message not shown again: the game closed its events panel while it was hidden'); return end
+    local back = 0
+    for _, restore in ipairs(list) do if restore() then back = back + 1 end end
+    log(back > 0 and 'the event message shown again' or 'the event message not shown again: the game\'s component is gone or shown already')
+end
+-- the game's events panel closed (PanelClosedCampaign 'events') while the panel has its message hidden
+local function messageClosed()
+    if #covered == 0 then return end
+    if coverTicks == 0 then
+        log('the game closed its events panel right after the panel hid it (before a watch tick): taken as the hide\'s echo, the message kept')
+        return
+    end
+    coverGone = true
+    log('the game closed its events panel while its message was hidden (' .. coverTicks .. ' watch ticks after the hide): not shown again on close')
+end
+-- the game's moment as the adapter reads it now (src/tww3_mtb_game.lua G.blocker), for the log of every close
+local function blockerNow()
+    local ok, b = pcall(function() return S.game and S.game.blocker and S.game.blocker() end)
+    if not ok then return 'error: ' .. tostring(b) end
+    return b and tostring(b) or 'none'
 end
 -- the turn's report counts as seen a moment after the panel shows it (src/tww3_mtb_ship.lua M.report): a click in the same moment does not
 -- take its place; a click after it does
@@ -229,6 +256,20 @@ local function build()
     return true
 end
 
+-- The game's moment, looked at by the watch and when the game's events panel opens: up -> closed (the model's can_open refuses), with what
+-- looked (source) and the moment in the log; the game's window (the cancel's «Отменить строительство», which the panel waits for) leaves it
+-- open, but nothing of ours over it: the windows over the panel hidden and taken off the top while the window is up; a plain event message that
+-- came up is hidden under the panel
+local function check(source)
+    if not S.shown then return end
+    local co = S.M.can_open()
+    if not co.ok and co.kind ~= 'dialog' then S.close('the game: ' .. tostring(co.kind) .. ' (' .. source .. ')'); return end
+    if co.under == 'event' then S.cover_message() end
+    local dialog = not co.ok and co.kind == 'dialog'
+    if dialog and S.ui.topmost_on() then S.ui.mouse_on(nil) end
+    S.ui.topmost(not dialog)
+end
+
 function S.open()
     if S.shown then return true end
     if not mods then return false, 'not started' end
@@ -272,27 +313,35 @@ function S.open()
     end), true)
     core:add_listener('tww3_mtb_ship_hover', 'ComponentMouseOn', function() return S.ui ~= nil end, guarded(function(context) S.hover(context.string) end), true)
     core:add_listener('tww3_mtb_ship_turn_end', 'FactionTurnEnd', function(context) return context:faction():name() == 'wh3_dlc25_dwf_malakai' end, guarded(function() S.close('the turn ended') end), true)
-    core:add_listener('tww3_mtb_ship_panel', 'PanelOpenedCampaign', function() return S.shown == true end, guarded(function(context) S.close('a panel of the game opened: ' .. tostring(context and context.string)) end), true)
+    -- the game's own panels close it, as the game's full-screen panels close each other; not its events panel: a plain message (an incident, a
+    -- building's news) is hidden under the panel and a dilemma closes it by the model's can_open (check below). Run 20261127-215653-crew_hire,
+    -- S4.5: an incident with the panel open came as IncidentOccuredEvent, then PanelOpenedCampaign 'events' (the mod's log at 22:02:43), and this
+    -- listener closed the panel on the second
+    core:add_listener('tww3_mtb_ship_panel', 'PanelOpenedCampaign', function() return S.shown == true end, guarded(function(context)
+        local name = tostring(context and context.string)
+        if name == S.ui.ENGINE.event_panel then
+            coverGone = false
+            check('the game\'s events panel opened')
+            -- its component may come on the screen a moment after the event: looked at again then (the watch does too, every 250 ms)
+            core:get_tm():real_callback(guarded(function() check('the game\'s events panel opened, a moment later') end), COVER_AGAIN_MS, COVER_AGAIN)
+            return
+        end
+        S.close('a panel of the game opened: ' .. name)
+    end), true)
+    core:add_listener('tww3_mtb_ship_events_closed', 'PanelClosedCampaign', function(context) return S.shown == true and context and context.string == S.ui.ENGINE.event_panel end,
+        guarded(messageClosed), true)
     -- the game's own moments close it as they close the game's full-screen panels: a battle, a dilemma (their panels may come a moment later or not
     -- at all); the rest, and any of them that came without an event, the watch below finds. An incident does not close it: its message is hidden
-    -- under the panel (its panel comes a moment after the event: the watch hides it too)
+    -- under the panel (its panel comes a moment after the event: PanelOpenedCampaign 'events' and the watch hide it then)
     core:add_listener('tww3_mtb_ship_battle', 'PendingBattle', function() return S.shown == true end, guarded(function() S.close('a battle is pending') end), true)
     core:add_listener('tww3_mtb_ship_dilemma', 'DilemmaIssuedEvent', function() return S.shown == true end, guarded(function() S.close('a dilemma came') end), true)
-    core:add_listener('tww3_mtb_ship_incident', 'IncidentOccuredEvent', function() return S.shown == true end, guarded(function()
-        log('an incident came: its message under the panel')
-        S.cover_message()
+    core:add_listener('tww3_mtb_ship_incident', 'IncidentOccuredEvent', function() return S.shown == true end, guarded(function(context)
+        local hid = S.cover_message()
+        log('an incident came (' .. tostring(context and context.string) .. '): its message ' .. (hid and 'hidden under the panel' or 'not on the screen yet, hidden when its panel comes'))
     end), true)
-    -- the watch: the game's moment up -> closed (the model's can_open refuses); the game's window (the cancel's «Отменить строительство», which
-    -- the panel waits for) leaves it open, but nothing of ours over it: the windows over the panel hidden and taken off the top while the window
-    -- is up; a plain event message that came up is hidden under the panel
     core:get_tm():repeat_real_callback(guarded(function()
-        if not S.shown then return end
-        local co = S.M.can_open()
-        if not co.ok and co.kind ~= 'dialog' then S.close('the game: ' .. tostring(co.kind)); return end
-        if co.under == 'event' then S.cover_message() end
-        local dialog = not co.ok and co.kind == 'dialog'
-        if dialog and S.ui.topmost_on() then S.ui.mouse_on(nil) end
-        S.ui.topmost(not dialog)
+        coverTicks = coverTicks + 1
+        check('the watch')
     end), WATCH_MS, WATCH)
     -- a message that is up already as the panel opens: under it
     S.cover_message()
@@ -319,6 +368,7 @@ local function quiet()
     for _, n in ipairs(LISTENERS) do core:remove_listener(n) end
     pcall(function() core:get_tm():remove_real_callback(WATCH) end)
     pcall(function() core:get_tm():remove_real_callback(READ) end)
+    pcall(function() core:get_tm():remove_real_callback(COVER_AGAIN) end)
     pcall(function() cm:release_escape_key_with_callback(ESCAPE) end)
     timers_on(false)
     if S.advisor then local a = S.advisor; S.advisor = nil; a.restore(a.came) end
@@ -326,9 +376,11 @@ local function quiet()
     uncover()
 end
 
--- closed: hidden and kept, its hover windows and choices gone. why: what closed it, for the log ('the turn ended', 'the game: dilemma', ...)
+-- closed: hidden and kept, its hover windows and choices gone. why: what closed it, for the log ('the turn ended', 'the game: dilemma', ...);
+-- the log names the game's moment at that instant too (src/tww3_mtb_game.lua G.blocker), read before the message under it is shown again
 function S.close(why)
     if not S.shown then return end
+    local blocker = blockerNow()
     S.save()
     S.shown = false
     quiet()
@@ -338,13 +390,17 @@ function S.close(why)
         S.ui.topmost(false)         -- nothing of ours stays over the game (top-most draws over a hidden root's siblings: not proven otherwise)
         S.root:SetVisible(false)
     end)
-    log('closed' .. (type(why) == 'string' and (': ' .. why) or ''))
+    log('closed: ' .. (type(why) == 'string' and why or 'asked, no reason given (the HUD button or a script)') .. '; the game\'s blocker: ' .. blocker)
     button()
 end
 
 -- the components gone: not in the click's own call (the clicked component belongs to them), in the game's next callback
 function S.destroy()
-    if S.shown then S.save(); S.shown = false; quiet() end
+    if S.shown then
+        local blocker = blockerNow()
+        S.save(); S.shown = false; quiet()
+        log('closed: the panel\'s components destroyed; the game\'s blocker: ' .. blocker)
+    end
     local root = S.root
     S.panel, S.ui, S.root = nil, nil, nil
     timers = {}
@@ -354,7 +410,7 @@ function S.destroy()
     end
 end
 
-function S.toggle() if S.shown then S.close(); return true end return S.open() end
+function S.toggle() if S.shown then S.close('toggled'); return true end return S.open() end
 
 function S.describe()
     local v = S.shown and S.panel and S.panel.view

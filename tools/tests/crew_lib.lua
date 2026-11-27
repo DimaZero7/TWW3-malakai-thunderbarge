@@ -244,6 +244,30 @@ function C.seat_positions()
   return out
 end
 
+-- The first man (P: C.seat_positions) other than the seat's own whose body (a column 0.35 m round, 0.3..1.5 m above his feet) the line from the
+-- camera (c) to the point looked at (t) passes through, short of the last 0.6 m: «<seat> at <metres> from the camera», or nil.
+function C.occluder(P, seat, cx, cy, cz, tx, ty, tz)
+  local dx, dy, dz = tx - cx, ty - cy, tz - cz
+  local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+  if len < 0.7 then return nil end
+  local steps = math.max(8, math.floor(len / 0.15))
+  local stop = (len - 0.6) / len
+  for name, m in pairs(P) do
+    if name ~= seat then
+      for i = 0, steps do
+        local k = i / steps
+        if k > stop then break end
+        local x, y, z = cx + dx * k, cy + dy * k, cz + dz * k
+        local hx, hz = x - m.x, z - m.z
+        if hx * hx + hz * hz < 0.35 * 0.35 and y >= m.y + 0.3 and y <= m.y + 1.5 then
+          return string.format("%s at %.1f m from the camera", name, k * len)
+        end
+      end
+    end
+  end
+  return nil
+end
+
 -- A camera in the frame of one seat: out = away from the seat across the deck (seat minus across, level), fwd = from the aft neighbour's seat to
 -- the forward one's (made square to out), up = the world's; f, o, u the camera's offsets from the seat's man (his feet) in metres, lf, lo, lu the
 -- point looked at. The unit's bearing is used for fwd only when a neighbour's seat is not read.
@@ -272,16 +296,25 @@ function C.seat_camera(seat, across, aft, fwd, f, o, u, lf, lo, lu, fov)
   local tx, ty, tz = s.x + lf * fx + lo * ox, s.y + lu, s.z + lf * fz + lo * oz
   -- the geometry checked before the camera moves (run 20261115-095602): the barge's centre line halfway between the seat and the one across;
   -- the camera on the seat's side, at least MARGIN farther from the line than the seat (outside its rail), the point looked at between the
-  -- camera and the line. Otherwise «misplaced» and no move
+  -- camera and the line. Otherwise «misplaced» and no move. o < 0 (27.11: a frame from the deck behind him): the camera over the deck, between
+  -- the far rail and the seat's own (at least 0.5 m inboard of it), at least 2.5 m above his feet, the point looked at farther out than the camera
   local MARGIN = 1.5
   local mx, mz = (s.x + a.x) / 2, (s.z + a.z) / 2
   local ds = (s.x - mx) * ox + (s.z - mz) * oz
   local dc = (cx - mx) * ox + (cz - mz) * oz
   local dt = (tx - mx) * ox + (tz - mz) * oz
-  if not (dc >= ds + MARGIN and dt >= 0 and dt <= dc) then
+  if o < 0 then
+    if not (dc <= ds - 0.5 and dc >= -ds and u >= 2.5 and dt > dc) then
+      return string.format("misplaced: from the centre line the seat %.2f m, the camera %.2f m (wanted inboard, %.2f..%.2f, at least 2.5 m up: %.1f), the point looked at %.2f m (wanted beyond the camera)",
+        ds, dc, -ds, ds - 0.5, u, dt)
+    end
+  elseif not (dc >= ds + MARGIN and dt >= 0 and dt <= dc) then
     return string.format("misplaced: from the centre line the seat %.2f m, the camera %.2f m (wanted at least %.2f, its side), the point looked at %.2f m (wanted 0..%.2f)",
       ds, dc, ds + MARGIN, dt, dc)
   end
+  -- another man of the barge between the camera and him (run 20261127-215653: «from_deck» showed a neighbour's back): «occluded», no move
+  local by = C.occluder(P, seat, cx, cy, cz, tx, ty, tz)
+  if by then return "occluded: " .. by end
   bm:camera():move_to(vec(cx, cy, cz), vec(tx, ty, tz), 0, false, fov or 30)
   return string.format("seat %s at %.1f %.1f %.1f, out %.2f %.2f, fwd %.2f %.2f; camera %.1f %.1f %.1f -> %.1f %.1f %.1f fov %s", seat, s.x, s.y, s.z,
     ox, oz, fx, fz, cx, cy, cz, tx, ty, tz, tostring(fov))
@@ -290,12 +323,15 @@ end
 -- A camera at a proven overview position (C.camera's f, r, up relative to the lord: data/crew_cycle.json «deck», «right») looking at a seat's
 -- man from his memory position (lu above his feet), with a narrow field of view: a frame of him that does not depend on the seat's own frame.
 function C.camera_to_seat(f, r, up, seat, lu, fov)
-  local s = C.seat_positions()[seat]
+  local P = C.seat_positions()
+  local s = P[seat]
   if not s then return "no position for " .. seat end
   local u = C.lord_unit()
   local p = u:position()
   local b = u:bearing() * 3.14159265 / 180
   local cx, cy, cz = p:get_x() + math.sin(b) * f + math.cos(b) * r, p:get_y() + up, p:get_z() + math.cos(b) * f - math.sin(b) * r
+  local by = C.occluder(P, seat, cx, cy, cz, s.x, s.y + lu, s.z)
+  if by then return "occluded: " .. by end
   bm:camera():move_to(vec(cx, cy, cz), vec(s.x, s.y + lu, s.z), 0, false, fov)
   return string.format("seat %s at %.1f %.1f %.1f; camera %.1f %.1f %.1f fov %s", seat, s.x, s.y, s.z, cx, cy, cz, tostring(fov))
 end

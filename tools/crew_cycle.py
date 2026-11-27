@@ -289,12 +289,15 @@ class Session:
                 good += 1
             else:
                 bad.append(mk["helm_seat"])
+        probe = (mk or {}).get("probe") or {}      # the session's rail probe: {seat: its row} (tools/tests/crew_hire_session.py PROBE)
         for group, option in full.items():
             opt = groups[group]["options"][option]
             for seat in groups[group]["seats"]:
                 line = next((x for x in lines if f" {seat} " in x), "")
                 if mk and seat == mk["seat"]:
                     ok = f" {mk['row']} " in line
+                elif seat in probe:
+                    ok = f" {probe[seat]} " in line
                 elif opt.get("empty"):
                     ok = " mtb_bp_empty " in line
                 elif opt.get("stock"):
@@ -365,6 +368,9 @@ class Session:
             self.log("seats", result["seats_ok"], result["seats_bad"][:6])
         else:
             result["seats_ok"], result["seats_bad"] = None, ["no memory access: " + str(men["result"])[:80]]
+        if spec.get("ammo_set"):        # a group's start for this battle (tools/tests/crew_hire_session.py: the rail probe's six men share his)
+            result["ammo_set"] = str(self.ammo_set({"ammo": spec["ammo_set"]}))
+            self.log("ammo set", spec["ammo_set"], result["ammo_set"])
         self.gpu_note()
         wanted = spec.get("shots", True)
         for cam in SPEC["cameras"] if wanted else []:
@@ -402,6 +408,8 @@ class Session:
             time.sleep(5)
             r = self.lua("C.order(); return C.stats()", 8)
             stats.append(str(r["result"]))
+            if spec.get("seat_report"):     # when each seat fired, poll by poll
+                stats[-1] += " seats=" + str(self.plain("return tww3_mtb_ammo and tww3_mtb_ammo.seat_report and tww3_mtb_ammo.seat_report() or '-'", 8)["result"]).replace(" ", ",")
             m = re.search(r"near=(\d+).*pct=([\d.]+) kills=(\d+)", str(r["result"]))
             if m and fired_at is None and (int(m.group(3)) > 0 or float(m.group(2)) < 0.9995):
                 fired_at = time.time()
@@ -444,7 +452,11 @@ class Session:
                     self.lua("bm:modify_battle_speed(3); return 1", 8)
                     result["fire_shots"] = [f"{label}_firing_{n}" for n in spec["fire_shots"]]
             done_at = group_at if group else fired_at
-            if done_at and time.time() - done_at > extra:
+            # fire_window: a fixed time of fire after the crew's first (the rail probe: every seat gets the same chance), not until a group's shot
+            if spec.get("fire_window"):
+                if fired_at and time.time() - fired_at > scaled(spec["fire_window"]):
+                    break
+            elif done_at and time.time() - done_at > extra:
                 break
             if m and spec.get("stop_near") and int(m.group(1)) <= spec["stop_near"] and time.time() - started > scaled(60):
                 break
@@ -466,6 +478,9 @@ class Session:
         if spec.get("from_game") or spec.get("ammo_report"):
             result["ammo_report"] = str(self.plain("return tostring(tww3_mtb_ammo.status) .. ' | ' .. tww3_mtb_ammo.report()", 8)["result"])
             self.log("ammo", result["ammo_report"])
+        if spec.get("seat_report"):     # every armed seat's own shots (src/tww3_mtb_ammo.lua seat_report: «seat=group:N ...»)
+            result["seat_report"] = str(self.plain("return tww3_mtb_ammo.seat_report and tww3_mtb_ammo.seat_report() or 'no seat_report'", 8)["result"])
+            self.log("seat shots", result["seat_report"])
         if spec.get("fight_cam"):
             # the camera was left where the deployment's last picture put it while the barge flew on (run 20261115-065150: only fog): aimed at
             # the barge where it is now
@@ -1118,8 +1133,10 @@ def main():
     SCALE, LIMIT_SCALE, IGPU, MINIMIZED, EXTRA_SETTINGS = args.scale, args.limit_scale, args.igpu, args.minimized, args.set
     SKIP_INTRO, rest = skip_intro_option(args.option)
     skip = ["--option", f"skip_intro={int(SKIP_INTRO)}"]
-    if rest and not (args.what == "session" and args.name == "ship_panel"):
-        raise SystemExit(f"--option {rest}: only skip_intro outside the session ship_panel")
+    if rest and not (args.what == "session" and args.name in ("ship_panel", "crew_hire")):
+        raise SystemExit(f"--option {rest}: only skip_intro outside the sessions ship_panel and crew_hire")
+    if rest and args.name == "crew_hire" and any(not o.startswith("rail_probe=") for o in rest):
+        raise SystemExit(f"--option {rest}: the session crew_hire takes skip_intro and rail_probe only")
     if args.what == "session" and args.name == "port_probe":
         sys.path.insert(0, str(TESTS))
         import port_probe
@@ -1146,6 +1163,8 @@ def main():
             extra += ["--limit", str(args.limit)]
         if args.broken:
             extra += ["--break", args.broken]
+        for o in rest:      # rail_probe=0|1 (tools/tests/crew_hire_session.py PROBE)
+            extra += ["--option", o]
         return crew_hire_session.main(extra + skip)
     if args.what == "report":
         report()

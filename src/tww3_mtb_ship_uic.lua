@@ -153,7 +153,9 @@ end
 -- open, the message back when the panel closes (run 20261115-102045-crew_hire, B.2 stock, ch_stock_event_technology.png; the events panel's
 -- EventMessagePanel callback in ui/campaign ui/events.twui.xml decides that in the game's code, for its own panels only). Ours does the same:
 -- hidden while the panel is open (and again when a new one comes up, src/tww3_mtb_ship_screen.lua's watch), shown again on close. Only a
--- message that asks for no answer: a dilemma is a moment the panel gives way to. Returns the restore, or nil when nothing was hidden.
+-- message that asks for no answer: a dilemma is a moment the panel gives way to. Returns the restore, or nil when nothing was hidden. The
+-- restore shows only the component it hid, only while that component still answers and is still hidden (the game may have shown it again or
+-- replaced it): -> true when it showed it. Whether the game still has the message is the screen's to decide (its PanelClosedCampaign 'events').
 ENGINE.event_panel = 'events'
 function ENGINE.hide_event_message()
     local ok, c = pcall(function() return find_uicomponent(core:get_ui_root(), ENGINE.event_panel) end)
@@ -162,7 +164,13 @@ function ENGINE.hide_event_message()
     if not (okv and shown) then return nil end
     pcall(function() c:SetVisible(false) end)
     log('the event message hidden under the panel')
-    return function() pcall(function() c:SetVisible(true) end) end
+    return function()
+        local okid, id = pcall(function() return c:Id() end)
+        if not (okid and id == ENGINE.event_panel) then return false end
+        local okn, now = pcall(function() return c:Visible() end)
+        if okn and now then return false end
+        return (pcall(function() c:SetVisible(true) end))
+    end
 end
 -- The stock horde window: its tab of buildings (ui/campaign ui/units_panel.twui.xml: units_panel > main_units_panel > tabgroup >
 -- tab_horde_buildings) is a second way to order the same buildings beside the panel. Hidden while the panel works (docs/design/port-to-game.md,
@@ -177,17 +185,31 @@ local function by_path(path)
     if ok and c then return c end
     return nil
 end
+-- The army tab is clicked at most ENGINE.army_clicks times in a row while the stock tab keeps saying it is the selected one (the click did
+-- not take, or a hidden tab keeps a stale state): not every 100 ms for the whole session. The count starts again when the stock tab is not
+-- the selected one. Run 20261127-215653-crew_hire: one click per selection (S4.1, S4.2: one in the 1.8 s after the watch came on).
+ENGINE.army_clicks = 3
+local armyTries = 0
+local function selectedState(c)
+    local ok, state = pcall(function() return c:CurrentState() end)
+    return ok and type(state) == 'string' and sfind(state, 'selected', 1, true) ~= nil
+end
 function ENGINE.hide_horde_tab()
     local tab = by_path(ENGINE.horde_tab_path)
     if not tab then return nil end
     local okv, shown = pcall(function() return tab:Visible() end)
-    local oks, state = pcall(function() return tab:CurrentState() end)
-    local selected = oks and type(state) == 'string' and sfind(state, 'selected', 1, true) ~= nil
-    if not (okv and shown) and not selected then return nil end
+    local selected = selectedState(tab)
+    if not selected then armyTries = 0 end
+    local army = selected and by_path(ENGINE.army_tab_path) or nil
+    -- the army's own tab already the selected one: the stock tab's state is stale, nothing to click
+    local click = army ~= nil and not selectedState(army) and armyTries < ENGINE.army_clicks
+    if not (okv and shown) and not click then return nil end
     local did = 'hidden'
-    if selected then
-        local army = by_path(ENGINE.army_tab_path)
-        if army then pcall(function() army:SimulateLClick() end); did = 'hidden, the army tab selected' end
+    if click then
+        armyTries = armyTries + 1
+        pcall(function() army:SimulateLClick() end)
+        did = armyTries < ENGINE.army_clicks and 'hidden, the army tab selected'
+              or ('hidden, the army tab clicked ' .. armyTries .. ' times in a row and the stock tab still says selected: not clicked again')
     end
     if okv and shown then pcall(function() tab:SetVisible(false) end) end
     return did

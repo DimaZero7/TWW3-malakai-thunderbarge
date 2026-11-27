@@ -108,7 +108,37 @@ def pack_tables(files, layouts, names=("battle_personalities", "variants")):
         parts = path.split(SEP)
         if len(parts) == 3 and parts[0] == "db" and parts[1].removesuffix("_tables") in names:
             table = parts[1].removesuffix("_tables")
-            out[table] = dbtable.decode(blob, [tuple(f) for f in layouts[table]["fields"]])
+            # a table may have several files (the session's rail probe: tools/tests/crew_hire_session.py PROBE_FILE): all their rows
+            out.setdefault(table, []).extend(dbtable.decode(blob, [tuple(f) for f in layouts[table]["fields"]]))
+    return out
+
+
+# The test session's probe of Malakai's rail (tools/tests/crew_hire_session.py rail_probe; never in the shipped pack): each tag one change of a
+# hired kind's seat row toward his row (run 20261127-215653: his row carried his weapon and never fired, the crossbows beside him did).
+# h: the hero flag on; b: his body (variant); g: his rifle (stats); bg: body and rifle, hero off; bgh: all three = his own row on that seat.
+PROBE_TAGS = {"h": {"hero": True}, "b": {"body": True}, "g": {"gun": True}, "bg": {"body": True, "gun": True},
+              "bgh": {"body": True, "gun": True, "hero": True}}
+
+
+def probe_key(tag, row_key):
+    return f"mtb_bp_p{tag}_{row_key.removeprefix('mtb_bp_')}"
+
+
+def rail_probe_rows(personalities, kind, spec):
+    """Rows of battle_personalities for the probe: for every seat row of the hired kind (mtb_bp_<kind>_<seat>[_b<level>], read from the pack) one
+    row per PROBE_TAGS, its key probe_key(tag, row). spec: data/crew_options.json malakai_at_rail. Body: his rail variant; rifle: his rail stats
+    row; hero: autonomous_rider_hero. The rows point at rows the pack already has (variant, stats), so they go in a table file of their own."""
+    out = []
+    for row in personalities:
+        if not row["key"].startswith(f"mtb_bp_{kind}_crew_"):
+            continue
+        for tag, change in PROBE_TAGS.items():
+            new = dict(row, key=probe_key(tag, row["key"]), autonomous_rider_hero=bool(change.get("hero")))
+            if change.get("body"):
+                new["variant"] = spec["rail_variant"]
+            if change.get("gun"):
+                new["battle_entity_stats"] = spec["weapon"]["stats"]
+            out.append(new)
     return out
 
 

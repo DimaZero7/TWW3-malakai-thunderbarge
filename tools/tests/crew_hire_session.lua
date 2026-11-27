@@ -119,6 +119,22 @@ function I.side(a)
   s.click(id)
   return {id = id, crew = I.crew({})}
 end
+-- rail_probe (crew_hire_session.py PROBE): rows of the session pack on some seats for ONE battle, his weapon's seats named for the ammunition
+-- module. a.rows {seat = battle_personalities key}, a.ammo_seats 'seat,seat'; a.off: both cleared. The seats written at once (the PendingBattle
+-- bridge writes only when the model changed); the campaign Lua restarts after the battle and forgets the rows.
+function I.rail_probe(a)
+  local c = crew()
+  if a.off then
+    c.probe_seats = nil
+    pcall(function() core:svr_save_string('mtb_ammo_probe_seats', '') end)
+    return {off = true}
+  end
+  c.probe_seats = a.rows
+  core:svr_save_string('mtb_ammo_probe_seats', a.ammo_seats or '')
+  local ok = c.apply()
+  local okp, plan = pcall(c.seat_plan)
+  return {applied = ok, status = tostring(c.status), plan = okp and plan or flat(plan), ammo_seats = core:svr_load_string('mtb_ammo_probe_seats')}
+end
 function I.close()
   local s = screen()
   if s.is_open() then s.close() end
