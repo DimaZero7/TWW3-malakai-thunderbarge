@@ -270,6 +270,15 @@ def main():
     w.tick()
     check("malakai: he dry, the riflemen are not", w.get(f"mem.{his}[0x30]") is True and w.get("mem.mtb_w_rifles_stock[0x30]") is False, w.get("tww3_mtb_ammo.report()"))
 
+    # the panel's rounding (web/js/crew_model.mjs crewAmmo, 27.11.2026): the hold's bonus in whole per cent, then half up on whole numbers; a
+    # multiplier like 1.15 is not exact in a double (1450 x 1.15 = 1667.4999…: 1667), the panel's 1450 x 115 / 100 = 1667.5 is (1668)
+    w = World(source, STOCK)
+    w.run('core = {svr_load_string = function() return "1.15" end}')
+    w.load()
+    want = {g: (options[g] * 115 + 50) // 100 for g in STOCK}
+    got = {g: w.get(f"tww3_mtb_ammo.read().{g}.start") for g in STOCK}
+    check("the hold's bonus rounds as the panel: whole per cent, half up on whole numbers", got == want, f"got {got}, the panel's {want}")
+
     w = World(source, STOCK)
     w.run('mem.st_rifles0[0x20] = "' + his + '"')     # his weapon on a seat not his: something is wrong, stock pools
     w.load()

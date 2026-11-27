@@ -165,8 +165,16 @@ class Run(cc.Session):
         code = (TESTS / "tree_open.lua").read_text(encoding="utf-8")
         self.prog("return P.select_malakai()")
         time.sleep(1)
-        self.click("tab_horde_buildings")
-        time.sleep(1)
+        # the new panel's watch hides the stock tab (src/tww3_mtb_ship_screen.lua S.horde_tab): off for this look, on again after it
+        self.log("stock tab watch", self.prog("return P.stock_tab_watch(false)")["result"])
+        try:
+            self.click("tab_horde_buildings")
+            time.sleep(1)
+            self.tree_steps(label, code, category)
+        finally:
+            self.log("stock tab watch", self.prog("return P.stock_tab_watch(true)")["result"])
+
+    def tree_steps(self, label, code, category):
         self.log("tree 1", self.plain(f'mtb_step="slot"; mtb_set="{category}"\n' + code, 8)["result"])
         time.sleep(1)
         self.log("tree 2", self.plain(f'mtb_step="set"; mtb_set="{category}"\n' + code, 8)["result"])

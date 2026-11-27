@@ -294,7 +294,9 @@ def crew_data(stock, t=None, unit_pictures=None, tree=None):
             # the game's own levels of the barge (not the mod's): their points, for the rule's «a node standing for a stock level» (tools/tree_export.mjs
             # reads the same from build/tree/game_facts.json)
             "stock_levels": {r["level_name"]: {"dev": r["development_point_cost"], "level": r["level"]} for r in stock["building_levels"]
-                             if r["level_name"].startswith(prefix)}}
+                             if r["level_name"].startswith(prefix)},
+            # Malakai's own rifle at the rail (data/crew_options.json malakai_at_rail.weapon): his own shots, the side picker's hint says the number
+            "malakai_rail": {"ammo": ((config.get("malakai_at_rail") or {}).get("weapon") or {}).get("ammo")}}
 
 
 def export_data():
@@ -358,7 +360,8 @@ def export_data():
             chains.append({"key": chain, "levels": [level_of(r) for r in chain_rows if r["visible_in_ui"]]})
     data = {"_about": "Made by tools/web_export.py from data/crew_options.json and the game's tables through the mod's own build functions. Do not edit.",
             "prefix": prefix, "ammo_mod": crew["ammo_mod"], "hull": [level_of(r) for r in hull], "chains": chains, "groups": crew["groups"], "auto_active": [prefix + s for s in config["auto_active"]],
-            "levels": levels, "art": crew["art"], "tree_tiers": crew["tree_tiers"], "tree_points": crew["tree_points"], "stock_levels": crew["stock_levels"]}
+            "levels": levels, "art": crew["art"], "tree_tiers": crew["tree_tiers"], "tree_points": crew["tree_points"], "stock_levels": crew["stock_levels"],
+            "malakai_rail": crew["malakai_rail"]}
     OUT.mkdir(parents=True, exist_ok=True)
     for path, blob in game_files(sorted(set(unit_pictures))).items():
         target = OUT / "game" / path

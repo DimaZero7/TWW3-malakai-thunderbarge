@@ -110,12 +110,19 @@ def main(argv=None):
     ap.add_argument("--igpu", action="store_true", help="the lowest settings, for the integrated GPU")
     ap.add_argument("--minimized", action="store_true", help="ask Windows to show the game minimized and not active")
     ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="more settings for this session only, restored after it")
+    ap.add_argument("--human-flag-ours", action="store_true",
+                    help="the neighbour's state/HUMAN_PLAYING is the author's flag for this run: launch with it there (read only, never removed)")
     args = ap.parse_args(argv)
 
+    rb.shared_game.human_flag_ours(args.human_flag_ours)
     busy = rb.busy_reasons()
     if busy:
         print("BUSY, not launching:", "; ".join(busy), flush=True)
         return 3
+    human_note = rb.shared_game.human_note()
+    human_before = rb.shared_game.human_fingerprint() if human_note else None
+    if human_note:
+        print(human_note, flush=True)
     manifest = json.loads((PACK_DIR / "manifest.json").read_text(encoding="utf-8"))
     kept = rb.remove_installed()
     if kept:
@@ -136,6 +143,8 @@ def main(argv=None):
 
     run = CAMPAIGN / "runs" / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + args.label)
     run.mkdir(parents=True)
+    if human_note:
+        (run / "human_flag.txt").write_text(human_note + "\n", encoding="utf-8")
     # --user-mods NAME...: packs of the user's used_mods.txt to load too (read only, from where they are).
     used = (rb.GAME / "used_mods.txt").read_text(encoding="utf-8", errors="replace").splitlines()
     extra_dirs = [l for l in used if l.startswith("add_working_directory")]
@@ -229,6 +238,11 @@ def main(argv=None):
         else:
             cleanup["lock"] = "kept: a game is still in tasklist"
         STATE.unlink(missing_ok=True)
+        if human_note:
+            after = rb.shared_game.human_fingerprint()
+            cleanup["human_flag"] = {"ours": True, "before": human_before, "after": after, "unchanged": after == human_before}
+            with (run / "human_flag.txt").open("a", encoding="utf-8") as f:
+                f.write(f"after the run: fingerprint {after}, {'the same file' if after == human_before else 'CHANGED or gone (not by this script)'}\n")
         (run / "status.json").write_text(json.dumps(cleanup, indent=1, ensure_ascii=False), encoding="utf-8")
         print("finished:", json.dumps(cleanup, ensure_ascii=False), "run:", run, flush=True)
     return 0 if status in ("stopped_by_flag",) else 1

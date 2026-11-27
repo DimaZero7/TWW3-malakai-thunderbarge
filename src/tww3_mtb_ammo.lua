@@ -205,7 +205,10 @@ local function attach(unit)
             if group and group.option ~= known.option then error('two options in ' .. known.group) end
             if not group then
                 -- cargo false: not the barge's hold (Malakai's own rifle); the game's effects on the unit (scale) reach every group
-                local ammo = math.max(1, math.floor(known.spec.ammo * scale * (known.spec.cargo == false and 1 or cargo) + 0.5))
+                local mult = known.spec.cargo == false and 1 or cargo
+                -- the panel's rule (web/js/crew_model.mjs crewAmmo): the bonus in whole per cent, half up on whole numbers (27.11.2026)
+                local pct = math.floor((mult - 1) * 100 + 0.5)
+                local ammo = math.max(1, math.floor(known.spec.ammo * scale * (100 + pct) / 100 + 0.5))
                 group = {option = known.option, ammo = ammo, start = ammo, shots = 0, rows = {}, after_dry = 0}
                 for _, row_spec in ipairs(known.spec.rows) do
                     local pointer = weapon_row(tables.missile_weapons, row_spec.key)

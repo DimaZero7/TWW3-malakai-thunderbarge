@@ -7,7 +7,7 @@
                      the engine probe of docs/design/port-to-game.md, stage 1 (tools/tests/port_probe.py): refuses unless every check of CLAUDE.md passes
   py -3.14 tools/crew_cycle.py session ship_panel [--dry-run] [--small] [--limit N] [--stash-user-pack] [--option NAME=VALUE ...]
                      the new airship panel opened and exercised in the game (tools/tests/ship_session.py), the same checks and machinery
-  py -3.14 tools/crew_cycle.py session crew_hire [--dry-run] [--small] [--limit N] [--stash-user-pack] [--break swap_models|panel_stays|event_stays|stale_blocker]
+  py -3.14 tools/crew_cycle.py session crew_hire [--dry-run] [--small] [--limit N] [--stash-user-pack] [--break swap_models|panel_stays|event_stays|stale_blocker|no_rail_weapon|tab_back] [--human-flag-ours]
                      the new panel's hire in the game (tools/tests/crew_hire_session.py); --break: the dry run on a mod broken on purpose, it must fail
   --igpu             the lowest settings instead of what the session asks: the RTX is out of the machine
   --scale N          all time limits of the session times N, for a slow GPU
@@ -391,6 +391,13 @@ class Session:
         limit = scaled(spec.get("fight", FIGHT_LIMIT))
         extra = scaled(spec.get("after_fire", 12))
         sim_start = self.sim_ms()
+        # until_shots: the fight goes on until this ammunition group (src/tww3_mtb_ammo.lua: «malakai», his own rifle at the rail) has fired, then
+        # after_fire seconds more; fire_frames_on: the fire's frames at that group's first counted shot, not at the crew's first fire (a fallback
+        # 30 s after the crew's first fire, logged). The group's shots are the module's count of projectiles of its weapon's own record.
+        group = spec.get("until_shots")
+        frames_on = spec.get("fire_frames_on")
+        watch_group = group or frames_on
+        group_at, group_shots, frames_done = None, None, False
         while time.time() - started < limit:
             time.sleep(5)
             r = self.lua("C.order(); return C.stats()", 8)
@@ -399,6 +406,22 @@ class Session:
             if m and fired_at is None and (int(m.group(3)) > 0 or float(m.group(2)) < 0.9995):
                 fired_at = time.time()
                 self.log("fired", r["result"])
+            if watch_group:
+                g = self.plain(f"local r = tww3_mtb_ammo and tww3_mtb_ammo.read() or {{}}; local g = r['{watch_group}']; return g and g.shots or -1", 8)
+                try:
+                    group_shots = int(float(g["result"]))
+                except (TypeError, ValueError, KeyError):
+                    group_shots = None
+                stats[-1] += f" {watch_group}_shots={group_shots}"
+                if group_shots and group_shots > 0 and group_at is None:
+                    group_at = time.time()
+                    self.log(f"{watch_group} fired", group_shots, "at", round(group_at - started), "s")
+            frames_now = (group_at is not None) if frames_on else (fired_at is not None)
+            if frames_on and not frames_now and fired_at and time.time() - fired_at > scaled(30):
+                frames_now = True
+                self.log(f"{frames_on} has not fired 30 s into the crew's fire: the fire frames now")
+            if frames_now and not frames_done:
+                frames_done = True
                 if spec.get("fire_seat_shots"):
                     # a few seconds into the crew's fire: the seats' frames placed from where the men stand NOW (the barge flies), the battle slowed
                     # to a tenth so it barely moves between the camera and the picture
@@ -420,7 +443,8 @@ class Session:
                         self.shot(f"{label}_firing_{name}")
                     self.lua("bm:modify_battle_speed(3); return 1", 8)
                     result["fire_shots"] = [f"{label}_firing_{n}" for n in spec["fire_shots"]]
-            if fired_at and time.time() - fired_at > extra:
+            done_at = group_at if group else fired_at
+            if done_at and time.time() - done_at > extra:
                 break
             if m and spec.get("stop_near") and int(m.group(1)) <= spec["stop_near"] and time.time() - started > scaled(60):
                 break
@@ -435,6 +459,10 @@ class Session:
             result.update(near=last.group(1), ammo=float(last.group(2)), kills=int(last.group(3)), hp=last.group(4))
         result["min_near"] = min((int(x) for s in stats for x in re.findall(r"near=(\d+)", s)), default=None)
         result["fired"] = fired_at is not None
+        if watch_group:
+            result["group_shots"] = {watch_group: group_shots}
+            result["group_fired_after"] = round(group_at - started) if group_at else None
+            result["fire_frames_at"] = "the group's first shot" if frames_on and group_at else "the crew's first fire"
         if spec.get("from_game") or spec.get("ammo_report"):
             result["ammo_report"] = str(self.plain("return tostring(tww3_mtb_ammo.status) .. ' | ' .. tww3_mtb_ammo.report()", 8)["result"])
             self.log("ammo", result["ammo_report"])
@@ -1080,6 +1108,8 @@ def main():
     ap.add_argument("--small", action="store_true")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--stash-user-pack", action="store_true")
+    # the three sessions above: the neighbour's state/HUMAN_PLAYING is the author's flag for this run (tools/shared_game.py; read only)
+    ap.add_argument("--human-flag-ours", action="store_true")
     # skip_intro=0|1 for every session (default 1: Session.new_campaign); the other names: session ship_panel only, a probe answer as an option
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE")
     # session crew_hire only (tools/tests/crew_hire_session.py BREAKS): the dry run with the mod broken on purpose in the fake; it must fail
@@ -1093,7 +1123,7 @@ def main():
     if args.what == "session" and args.name == "port_probe":
         sys.path.insert(0, str(TESTS))
         import port_probe
-        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else [])
+        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else []) + (["--human-flag-ours"] if args.human_flag_ours else [])
         if args.limit:
             extra += ["--limit", str(args.limit)]
         return port_probe.main(extra + skip)
@@ -1101,7 +1131,7 @@ def main():
         # the new airship panel in the game (tools/tests/ship_session.py): the probe's machinery, its own steps, the same options
         sys.path.insert(0, str(TESTS))
         import ship_session
-        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else [])
+        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else []) + (["--human-flag-ours"] if args.human_flag_ours else [])
         if args.limit:
             extra += ["--limit", str(args.limit)]
         for o in rest:
@@ -1111,7 +1141,7 @@ def main():
         # the new panel's hire into the old crew mechanics (tools/tests/crew_hire_session.py): ship_panel's machinery, the battle of this file
         sys.path.insert(0, str(TESTS))
         import crew_hire_session
-        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else [])
+        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else []) + (["--human-flag-ours"] if args.human_flag_ours else [])
         if args.limit:
             extra += ["--limit", str(args.limit)]
         if args.broken:

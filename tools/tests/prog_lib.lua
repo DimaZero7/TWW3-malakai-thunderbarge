@@ -50,6 +50,20 @@ function P.select_malakai()
   return 'selected'
 end
 
+-- The stock horde tab of buildings for a step that clicks it: with the new panel on (src/tww3_mtb_crew_ui.lua NEW_SHIP_PANEL) the screen's watch
+-- hides it every 100 ms (src/tww3_mtb_ship_screen.lua S.horde_tab, stage 4), so it is switched off for the step (the tab shown) and on again
+-- after it. on false: off; on true: on again, only if this helper switched it off. -> what was done (without the new panel: 'no watch')
+function P.stock_tab_watch(on)
+  local ok, s = pcall(function()
+    local cu = _G.tww3_mtb_crew_ui
+    return cu and cu.NEW_SHIP_PANEL and cu.ship_screen and cu.ship_screen() or nil
+  end)
+  if not (ok and s and s.horde_tab) then return 'no watch' end
+  if on == false and s.horde_tab_on then s.horde_tab(false); _G.mtb_stock_tab_off = true; return 'watch off, the tab shown' end
+  if on ~= false and _G.mtb_stock_tab_off then _G.mtb_stock_tab_off = nil; s.horde_tab(true); return 'watch on again' end
+  return 'watch ' .. tostring(s.horde_tab_on)
+end
+
 -- Peace with everyone at war: the test decides when a battle happens.
 function P.peace()
   local me = P.malakai():faction()

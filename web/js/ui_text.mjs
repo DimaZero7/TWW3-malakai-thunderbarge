@@ -80,6 +80,9 @@ export const WORDS = {
     bonus_pending: ' — в бою пока не действует',
     bonus_in_battle: 'в бою %s',
     bonus_pending_colour: 'ui_font_faded_grey_beige',
+    // the side picker of Malakai (the plan of the barge on «Корабль»): his own rifle at the rail (data/crew_options.json malakai_at_rail.weapon, the
+    // page's data.json malakai_rail.ammo; never typed in here), in the demo window and in the marks' tooltips
+    malakai_rail: 'Малакай стреляет у борта из своего ружья: свой запас — %s выстрелов, улучшения стрелков на него не действуют.',
 };
 
 // Switches of the screen's look for the author to judge, the same on the page and in the mod (cfg.options)

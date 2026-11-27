@@ -207,8 +207,11 @@ export function makePanel(root, M, data, art, blueprint, flags, cards = {}, keep
             view.side.portraits[s] = image(b, 'portrait', ms.portrait, inset, inset, ms.mark * scale - 2 * inset, ms.mark * scale - 2 * inset);
         }
         // the demo window: shown on hover of the plan or a mark until the side is first changed (as the hint's glow), then the plain short tooltips
+        // his own rifle at the rail: the number is the data's (data.json malakai_rail.ammo), no line without it
+        const rail = data.malakai_rail && data.malakai_rail.ammo;
+        view.side.railLine = rail ? WORDS.malakai_rail.replace('%s', rail) : '';
         view.side.demo = demoTip(sheet, 'side_demo_tip', (ms.plan[0] + ms.plan[2] + 12) * scale, (ms.plan[1] + ms.plan[3]) * scale, {movie: 'side_demo', head: 'Борт Малакая',
-            text: 'С какого борта Малакай ведёт огонь. Борт можно сменить и позже, между боями.'});
+            text: 'С какого борта Малакай ведёт огонь. Борт можно сменить и позже, между боями.' + (view.side.railLine ? ' ' + view.side.railLine : '')});
         view.side.tip = view.side.demo.tip;
         view.side.video = view.side.demo.video;
         for (const n of ['near', 'far', 'near_build', 'far_build']) {
@@ -1778,7 +1781,7 @@ function refresh(view, M) {
             dim(b);
             const name = s === 'left' ? 'левом' : 'правом';
             b.SetTooltipText(!ready ? 'Борт можно выбрать, когда корабль будет построен' : M.side_hint() ? 'Выберите борт для Малакая'
-                : s === side ? `Малакай на ${name} борту` : `Поставить Малакая на ${s === 'left' ? 'левый' : 'правый'} борт`, true);
+                : (s === side ? `Малакай на ${name} борту.` : `Поставить Малакая на ${s === 'left' ? 'левый' : 'правый'} борт.`) + (view.side.railLine ? ' ' + view.side.railLine : ''), true);
         }
         for (const s of ['left', 'right']) view.side.portraits[s].SetVisible(shown && s === side);
         const hint = ready && M.side_hint();

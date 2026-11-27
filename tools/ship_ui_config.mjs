@@ -139,7 +139,7 @@ export function uiConfig(inp = inputs()) {
         text: TEXT, colours: GAME_COLOURS, words: WORDS, options: OPTIONS,
         kinds, crew_kinds: FX.CREW_KINDS,
         data: {art: {size: data.art.size, layers: data.art.layers}, groups: groupsOut, group_order: groupOrder, army_units: armyOut, rows: rowOut, links: linkOut,
-               lines: pieces, junctions: marks.junctions, content: [cw, ch]},
+               lines: pieces, junctions: marks.junctions, content: [cw, ch], malakai_rail: data.malakai_rail},
         art: {places: art.places, crew_areas: art.crew_areas || {}, malakai_side: art.malakai_side},
         blueprint: {stage: stageName, sheet: blueprint.sheet, sheets: blueprint.sheets || [], demolish: !!blueprint.demolish, part_order: partOrder, parts: partsOut,
                     crew_areas: blueprint.crew_areas || [], crew_cards: blueprint.crew_cards || [], malakai_side: blueprint.malakai_side},

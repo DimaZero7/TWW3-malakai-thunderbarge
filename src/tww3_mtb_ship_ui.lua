@@ -1729,7 +1729,8 @@ function UI.make_panel(env)
                 dim(b)
                 local name = s == 'left' and 'левом' or 'правом'
                 b:SetTooltipText((not ready) and 'Борт можно выбрать, когда корабль будет построен' or (M.side_hint() and 'Выберите борт для Малакая'
-                    or (s == side and ('Малакай на ' .. name .. ' борту') or ('Поставить Малакая на ' .. (s == 'left' and 'левый' or 'правый') .. ' борт'))), true)
+                    or ((s == side and ('Малакай на ' .. name .. ' борту.') or ('Поставить Малакая на ' .. (s == 'left' and 'левый' or 'правый') .. ' борт.'))
+                        .. (view.side.railLine ~= '' and (' ' .. view.side.railLine) or ''))), true)
             end
             for _, s in ipairs({'left', 'right'}) do view.side.portraits[s]:SetVisible(shownP and s == side) end
             local hint = ready and M.side_hint()
@@ -1940,8 +1941,11 @@ function UI.make_panel(env)
             local inset = ms.portrait_inset * scale
             view.side.portraits[s] = image(b, 'portrait', ms.portrait, inset, inset, ms.mark * scale - 2 * inset, ms.mark * scale - 2 * inset)
         end
+        -- his own rifle at the rail: the number is the data's (cfg.data.malakai_rail.ammo, tools/ship_ui_config.mjs), no line without it
+        local rail = data.malakai_rail and data.malakai_rail.ammo
+        view.side.railLine = rail and string.format(cfg.words.malakai_rail, tostring(rail)) or ''
         view.side.demo = demoTip(sheet, 'side_demo_tip', (ms.plan[1] + ms.plan[3] + 12) * scale, (ms.plan[2] + ms.plan[4]) * scale,
-            {head = 'Борт Малакая', text = 'С какого борта Малакай ведёт огонь. Борт можно сменить и позже, между боями.'})
+            {head = 'Борт Малакая', text = 'С какого борта Малакай ведёт огонь. Борт можно сменить и позже, между боями.' .. (view.side.railLine ~= '' and (' ' .. view.side.railLine) or '')})
         view.side.tip = view.side.demo.tip
         view.side.video = view.side.demo.video
         for _, n in ipairs({'near', 'far', 'near_build', 'far_build'}) do

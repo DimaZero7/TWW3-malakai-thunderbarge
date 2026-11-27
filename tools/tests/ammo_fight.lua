@@ -93,12 +93,14 @@ end
 
 -- string.find in the game searches for plain text, and a fourth argument breaks it for everybody: two arguments only.
 -- Battle seconds since these groups (comma list, or all) are all dry; -1 while one still has ammunition.
+-- "all" is every CREW group: Malakai's own rifle at the rail (group "malakai", src/tww3_mtb_ammo.lua) is his, not the crew's; a wait for the crew
+-- to run dry must not hang on his 90 shots. Name him in the list to wait for him too.
 function T.dry_for(names)
   local state = tww3_mtb_ammo.read()
   local latest = 0
   local any = false
   for group, row in pairs(state) do
-    if names == "all" or string.find("," .. names .. ",", "," .. group .. ",") then
+    if (names == "all" and group ~= "malakai") or string.find("," .. names .. ",", "," .. group .. ",") then
       any = true
       if not row.dry_at then return -1 end
       if row.dry_at > latest then latest = row.dry_at end

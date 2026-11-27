@@ -750,4 +750,6 @@ local pct = math.floor((mult - 1) * 100 + 0.5)
 local ammo = math.max(1, math.floor(known.spec.ammo * scale * (100 + pct) / 100 + 0.5))
 ```
 
+Сделано 27.11.2026 (проверка — `py -3.10 tools/ammo_offline.py`, множитель 1,15). Шаги 9.3, которые делает сессия `crew_hire`, и те, что ждут своего запуска, — `docs/tools-and-work-plan.md`, раздел сессии `crew_hire`.
+
 `tools/crew_options.py` и `data/crew_options.json` менять не нужно: множитель трюма уходит в бой строкой (`mtb_crew_ammo_mod`), процент из него считает бой. Пока в дереве один множитель 2 (×2 точно), бой и панель совпадают и без правки; правка нужна для множителей вроде 1,15.

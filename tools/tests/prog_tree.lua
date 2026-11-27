@@ -1,7 +1,8 @@
 -- The panels for the pictures of a new campaign. mtb_tree: open_tab, open_slot (the first empty side slot's list), close_slot, skills, close_panel.
 if mtb_tree == 'open_tab' then
   P.select_malakai()
-  return mtb.click('tab_horde_buildings')
+  local watch = P.stock_tab_watch(false)       -- the new panel hides the stock tab: off for this click (on again by mtb_tree 'close_panel')
+  return tostring(mtb.click('tab_horde_buildings')) .. ' (' .. watch .. ')'
 end
 if mtb_tree == 'open_slot' or mtb_tree == 'close_slot' then
   local list = mtb.find('horde_slot_list', true)
@@ -42,6 +43,7 @@ if mtb_tree == 'skill_nodes' then
   return table.concat(found, ' ')
 end
 if mtb_tree == 'close_panel' then
-  return mtb.click('button_ok')
+  local r = mtb.click('button_ok')
+  return tostring(r) .. ' (' .. P.stock_tab_watch(true) .. ')'
 end
 return 'unknown ' .. tostring(mtb_tree)

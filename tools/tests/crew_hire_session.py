@@ -22,6 +22,11 @@ the dry run must fail (event_stays: «moment» says it could not dismiss the mes
 «moment» says «MOD: stale blocker»). Since run 20261115-091818: the game's messages are answered only by a component visible from the root (the
 panel holds several hidden button_accept / choice_button; the first by name is hidden), ONE incident is fired, each step after «moment»
 establishes its own precondition, the seats' close frames are placed from the men's positions with candidates and a check for the rigging.
+Since commit 9b344ba (27.11.2026): H Malakai fires his own rifle (memory: his man's weapon; the ammunition module's own part; the fight waits for
+his first shot); B.2 is the dilemma only, the plain message is S4.4 (the panel opens over it and hides it), B.3 became S4.5 (the panel stays, the
+message hidden); stage 4 S4.1-S4.3, S4.6, S4.8 (simulated) and the bindings' canary (docs/design/port-to-game.md 9.3). More breaks:
+no_rail_weapon (battle: H from memory), tab_back (tab: the stock horde tab comes back). --human-flag-ours: launch with the neighbour's
+state/HUMAN_PLAYING present (tools/shared_game.py).
 """
 import argparse
 import json
@@ -61,7 +66,8 @@ STAND_TOO = ("mtb_cargo_hold_3",)      # stood by script with the openers, by ke
 TURN = ss.END_TURN_LIMIT + 120
 ss.BUDGET.update({"bridge": 60, "barge": 90, "turn_barge": TURN, "openers": 150, "turn_openers": TURN, "hire": 90, "changes": 120, "side": 60,
                   "turn_hire": TURN, "battle": 1000, "after_battle": 150, "demolish": 120, "turn_lose": TURN + 60, "lost": 90, "crew_smoke": 60,
-                  "unit_window": 90, "moment": 150, "incident": 90, "refund_two": 90, "turn_refund2": TURN})
+                  "unit_window": 90, "moment": 150, "incident": 90, "refund_two": 90, "turn_refund2": TURN, "dilemma": 90, "tab": 60, "tab_selected": 45,
+                  "tab_turns": 60, "fixed": 60, "recruit": 60})
 # stock incidents for the game's moment by script: in the game's data they have no payload and no option rows (db.pack incidents_tables minus
 # cdir_events_incident_payloads_tables and cdir_events_incident_option_junctions_tables, 15.11): a message, nothing changes
 INCIDENTS = ["wh3_main_incident_rifts_close_soon", "wh3_main_incident_rifts_close_imminent", "wh3_main_ie_incident_endgame_grudge_too_far_early_warning"]
@@ -73,7 +79,9 @@ STOCK_PANELS = [("technology", ["hud_campaign", "faction_buttons_docker", "butto
 RISKY = {"battle": "ONE real battle (tools/crew_cycle.py Session.battle): the campaign Lua restarts after it",
          "turn_barge": "a turn end by script", "turn_openers": "a turn end by script", "turn_hire": "a turn end by script (the new turn's moments left up)",
          "turn_lose": "a turn end by script", "turn_refund2": "a turn end by script", "moment": "a stock incident by script when no moment came",
-         "incident": "a stock incident by script"}
+         "incident": "a stock incident by script", "dilemma": "a dilemma by script (its choices change nothing)",
+         "tab_selected": "the stock horde tab clicked open (run 20261104-191037: hiding it while open broke the bindings; the watch selects the army's tab first)",
+         "recruit": "a unit recruited through the game's own window"}
 
 
 def ch_lib():
@@ -129,7 +137,7 @@ def make_config():
     keys["level2"] = level2["key"]
     names = {g["key"]: {o["key"]: o.get("name") for o in g["options"]} for g in conf["groups"]}
     costs = {r["key"]: r["cost"] for r in conf["levels"]}
-    cfg["crew"] = {"plan": PLAN, "keys": keys, "options": options, "names": names, "costs": costs, "incidents": INCIDENTS, "malakai": crew.get("malakai_at_rail"),
+    cfg["crew"] = {"plan": PLAN, "keys": keys, "options": options, "names": names, "costs": costs, "incidents": INCIDENTS, "dilemma": DILEMMA, "malakai": crew.get("malakai_at_rail"),
                    "rifle_seats": crew["groups"]["rifles"]["seats"], "group_seats": sum(len(g["seats"]) for g in crew["groups"].values())}
     CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
     return cfg
@@ -161,6 +169,7 @@ class CrewHireSession(ss.ShipSession):
         self.table = []            # the rows of the summary's table (A-G): expected, measured, verdict, picture
         self.reasons = {}          # every refusal text the player reads, by where it was read
         self.fake_variants = {}    # the fake's battle: battle_personalities key -> variant (the session pack's tables)
+        self.fake_weapons = {}     # and -> the missile weapon its man carries
 
     def cz(self, name, args=None, wait=20):
         self.s.check_time()
@@ -533,9 +542,10 @@ class CrewHireSession(ss.ShipSession):
             return "not measured"
         return "yes" if any(r["opened"] for r in measured) else "no"
 
-    # -- B.2 a turn start with the game's moment up (a dilemma or an event; ONE incident by script when none came): the HUD button inactive with
-    # the reason, its click and the screen's own open refused, nothing of ours over the game's window; the stock panels over it (a fact); answered
-    # by the visible path, the game's components say nothing is up, only then the mod's blocker; the panel opens by the HUD's own handler
+    # -- B.2 / S4.4 a turn start with the game's moment up (a dilemma or an event; ONE incident by script when none came). Since 27.11.2026
+    # (docs/design/port-to-game.md 9.1, Р1) the two differ: a DILEMMA still holds the panel back (B.2 as before: the HUD button inactive with the
+    # reason, its click and S.open refused, nothing of ours over it); a plain EVENT message does not (S4.4: the button active, the panel opens over
+    # it, the message hidden while it is open and back when the cross closes it). The stock panels over the message are a fact (B.2 stock).
     def smoment(self):
         g, _ = self.c["plan"]["hire"]
         b0 = self.cz("blocker")
@@ -549,127 +559,407 @@ class CrewHireSession(ss.ShipSession):
             fired, tried, r = self.fire_incident()
             b0 = r["blocker"]
             source = f"none came by itself: ONE incident by script {fired}, tried {tried}, heard {r.get('heard')}"
-        if b0.get("adapter") in ("none", None):
-            self.row("B.2", "the HUD button inactive with the reason; click and S.open refused; nothing of ours over the game's window", f"no moment: {source}",
-                     "not measured")
-            return "not_measured", f"no game moment to test against: {source}; blocker {b0}", {"blocker": b0}
         kind = b0.get("adapter")
+        if kind in ("none", None):
+            self.row("B.2", "a dilemma at the turn start: the HUD button inactive with the reason; click and S.open refused; nothing of ours over it",
+                     f"no moment: {source}", "not measured")
+            self.row("S4.4", "an event message up: the HUD button active, the panel opens over it, the message hidden while it is open, back after the cross",
+                     f"no message: {source}", "not measured")
+            return "not_measured", f"no game moment to test against: {source}; blocker {b0}", {"blocker": b0}
         self.shoot("ch_moment")
         ev = self.cz("events_read")         # which components the game's message holds: the evidence for the tick
+        out = {"before": b0, "events": ev}
+        status_b2 = None
+        if kind == "dilemma":
+            status_b2, text_b2, d = self.dilemma_holds(b0, source, "B.2", "ch_hud_inactive")
+            out["dilemma"] = d
+            # the plain message after it: ONE incident, for S4.4
+            fired, tried, r = self.fire_incident()
+            source = f"after the dilemma: ONE incident by script {fired}, tried {tried}"
+            if not fired:
+                self.row("S4.4", "an event message up: the HUD button active, the panel opens over it, hidden while open, back after the cross",
+                         f"no message: {source}", "not measured")
+                return status_b2, text_b2, out
+        else:
+            self.row("B.2", "a dilemma at the turn start holds the panel back (inactive button with the reason, click and S.open refused)",
+                     f"no dilemma came by itself ({source}); the dilemma by script with the panel open is S4.6", "not measured")
+        # the game's own panels over the game's own message (the mod's rule is not changed: a fact for the author)
+        stock = self.stock_probe("event")
+        out["stock"] = stock
+        self.row("B.2 stock", "a fact for the author: do the game's own HUD buttons open their full-screen panels over the game's message?",
+                 f"stock panels open over an event message: {self.stock_fact(stock)}; {self.stock_text(stock)}", "fact",
+                 ", ".join(r["picture"] for r in stock if r.get("picture")))
+        status, text, d = self.event_under(source)
+        out["event_under"] = d
+        if status_b2 == "failed" or status == "failed":
+            status = "failed"
+        elif status_b2 not in (None, "ok") and status == "ok":
+            status = status_b2
+        return status, (text_b2 + "; " if status_b2 else "") + text, out
+
+    def dilemma_holds(self, b0, source, item, picture):
+        """B.2 / S4.6 with a dilemma up: the HUD button inactive with the dilemma's reason (the game's tooltip), its click and S.open refused, nothing
+        of ours on the screen; answered by its visible choice; the game's components show nothing up, the mod's blocker then none."""
         hud = self.cz("hud", {"refresh": True, "hover": True})
         self.sleep(0.8)
         hb = hud.get("box") or {}
         crop = {"x": hb["x"] - 420, "y": hb["y"] - 260, "w": (hb.get("w") or 60) + 520, "h": (hb.get("h") or 60) + 320, "units": "game"} if hb.get("x") is not None else None
-        self.shoot_crops("ch_hud_inactive", {"hud": crop})
+        self.shoot_crops(picture, {"hud": crop})
         click = self.cz("hud_click", {"direct": True})
         tried = self.cz("try_open")
         self.sleep(0.6)
-        self.shoot("ch_moment_refused")
+        self.shoot(picture + "_refused")
         during = tried.get("look") or {}
-        # 2: the game's own panels over the game's own message (the mod's rule is not changed: a fact for the author)
-        stock = {kind: self.stock_probe(kind)}
         clicks, w = self.answer_events()
-        if kind != "event" and fired is None and not w.get("up"):
-            # a dilemma came by itself: the plain message too, ONE incident, the same probe, answered the same way
-            fired2, tried2, _ = self.fire_incident()
-            if fired2:
-                stock["event"] = self.stock_probe("event")
-                more, w = self.answer_events()
-                clicks += more
-        b1 = w.get("blocker")
-        up = w.get("up") or []
-        stale = not up and b1 not in (None, "none")
-        hud2 = self.cz("hud", {"refresh": True})
-        opened = {}
-        if not up and not stale:
-            # the panel opens as the player opens it: the HUD button (its click, then its handler when the click did not move it)
-            hc = self.cz("hud_click", {"direct": True})
-            opened = {"by_click": hc.get("after_simulated"), "by_handler": hc.get("after_direct"), "log": hc.get("log_simulated") or hc.get("log_direct")}
-            self.cz("open_picker", {"group": g})
-            self.sleep(0.6)
-        self.shoot("ch_moment_after")
-        self.cz("close")
         why = (b0.get("can_open") or {}).get("why") if isinstance(b0.get("can_open"), dict) else None
         tip_text = (hud.get("tooltip") or {}).get("text") or ""
         tip_game = (hud.get("tooltip") or {}).get("from") == "game"
-        reasons = {"HUD tooltip (" + str((hud.get("tooltip") or {}).get("from")) + ")": tip_text, "S.open": tried.get("why"),
-                   "the HUD click (log)": [l for l in (click.get("log_simulated") or []) + (click.get("log_direct") or []) if "open:" in l or "not opened" in l]}
-        self.reasons.update({f"B.2 {k}": v for k, v in reasons.items()})
+        self.reasons[f"{item} HUD tooltip ({(hud.get('tooltip') or {}).get('from')})"] = tip_text
+        self.reasons[f"{item} S.open"] = tried.get("why")
         root = during.get("root") or {}
         ok_hud = hud.get("state") == "inactive" and (not tip_game or (bool(why) and why in tip_text))
         ok_refused = not click.get("after_simulated") and not click.get("after_direct") and tried.get("ok") is False and bool(tried.get("why"))
         ok_nothing = not during.get("is_open") and not during.get("topmost_on") and not (isinstance(root, dict) and root.get("from_root"))
-        ok_back = bool(opened.get("by_click") or opened.get("by_handler")) and hud2.get("state") != "inactive"
-        answers = ev.get("answers") or []
-        evidence = (f"the events panel holds {len(answers)} answer buttons: " + ", ".join(f"{a['path']} ({'shown' if a.get('visible') else 'hidden'})" for a in answers[:8])
-                    + f"; the first button_accept by name (what find_uicomponent gave the old dismiss): {ev.get('first_by_name')}; the first choice_button by name "
-                    f"{ev.get('first_choice_by_name')}; layouts shown {ev.get('layouts')}")
-        answered = f"answered {len(clicks)} times by the visible path {clicks}; the game's windows after: {up or 'none'} (events panel {w.get('events')})"
+        up = w.get("up") or []
+        stale = not up and w.get("blocker") not in (None, "none")
+        measured = (f"{source}: blocker {b0.get('adapter')} (dilemma waits {b0.get('dilemma_waits')}); HUD button {hud.get('state')}, tooltip «{tip_text}» "
+                    f"({'as the game holds it' if tip_game else 'NOT readable from the game'}; the model's reason «{why}»); SimulateLClick -> open "
+                    f"{click.get('after_simulated')}, the handler -> open {click.get('after_direct')}; S.open -> {tried.get('ok')} «{tried.get('why')}»; on the "
+                    f"screen: open {during.get('is_open')}, holder {root}; answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}")
         if up:
-            verdict, status = f"FAILED: the session could not dismiss the message ({'; '.join(up)})", "failed"
+            verdict, status = f"FAILED: the session could not dismiss the dilemma ({'; '.join(up)})", "failed"
         elif stale:
             verdict, status = "MOD: stale blocker", "failed"
         else:
-            verdict = "ok" if ok_hud and ok_refused and ok_nothing and ok_back else "differs"
-            status = "ok" if verdict == "ok" else "differs"
-        measured = (f"{source}: blocker {kind} (events panel {b0.get('events')}, ui manager {b0.get('ui_manager_event_panel')}, dilemma waits "
-                    f"{b0.get('dilemma_waits')}, CampaignUI {b0.get('campaign_ui')}); HUD button state {hud.get('state')}, mark {hud.get('mark')}, tooltip «{tip_text}» "
-                    f"({'as the game holds it' if tip_game else 'NOT readable from the game: the picture only'}); "
-                    f"click: SimulateLClick {click.get('simulated')} -> open {click.get('after_simulated')}, the handler -> open {click.get('after_direct')}; "
-                    f"S.open -> {tried.get('ok')}, «{tried.get('why')}»; on the screen: open {during.get('is_open')}, holder {root}, windows {during.get('windows')}; "
-                    f"{answered}; then the mod's blocker {b1}, the ui manager's event flag {w.get('ui_manager_event_panel')}; button after {hud2.get('state')}; "
-                    f"the panel opened after by the HUD's click {opened.get('by_click')}, by its handler {opened.get('by_handler')}"
-                    f"; {evidence}")
-        self.row("B.2", "turn start with a dilemma/event: HUD button inactive with the reason; click and S.open refused; nothing of ours over it; answered by the "
-                 "visible path -> the game's components show no message -> blocker nil -> the panel opens by the HUD", measured, verdict,
-                 "ch_hud_inactive_hud.png, ch_moment_refused.png, ch_moment_after.png")
-        facts = "; ".join(f"over {k}: {self.stock_fact(v)} ({self.stock_text(v)})" for k, v in stock.items())
-        self.row("B.2 stock", "a fact for the author (the mod's rule unchanged): do the game's own HUD buttons open their full-screen panels over the game's message?",
-                 f"stock panels open over an event message: {self.stock_fact(stock.get('event') or [])}; {facts}", "fact",
-                 ", ".join(r["picture"] for v in stock.values() for r in v if r.get("picture")))
-        answer = f"{verdict}: {measured}; stock panels: {facts}"
-        return status, answer, {"before": b0, "events": ev, "hud": hud, "click": click, "tried": tried, "stock": stock, "answered": clicks, "windows_after": w,
-                                "hud_after": hud2, "opened": opened}
+            verdict = "ok" if ok_hud and ok_refused and ok_nothing else "differs"
+            status = verdict
+        self.row(item, "a dilemma up: the HUD button inactive with the dilemma's reason; its click and S.open refused; nothing of ours over it; answered by "
+                 "its visible choice, then no window and no blocker", measured, verdict, f"{picture}_hud.png, {picture}_refused.png")
+        return status, f"{item} {verdict}: {measured}", {"hud": hud, "click": click, "tried": tried, "answered": clicks, "after": w}
 
-    # -- B.3 ONE incident by script while the panel and the picker are open in the player's turn: the panel closes itself
+    def event_under(self, source):
+        """S4.4: a plain event message up (no answer asked): the HUD button active, the panel opens by the HUD (its click, then its handler), the
+        game's events panel hidden while the panel is open (Visible false, read from the game's component), the panel closed by its own cross: the
+        message on the screen again; answered by its visible tick, then no window and no blocker."""
+        expected = ("an event message up: the HUD button active; the panel opens over it by the HUD; the game's events panel not shown while it is open; "
+                    "the cross closes it and the message is back; answered by its tick")
+        m0 = self.cz("message_read")
+        up0 = (m0.get("events") or {}).get("from_root") is True
+        if not up0:
+            self.row("S4.4", expected, f"precondition failed (S4.4): no event message on the screen ({source}; events {m0.get('events')})", "precondition failed")
+            return "failed", f"S4.4 precondition failed: no event message on the screen ({m0.get('events')})", {"before": m0}
+        hud = self.cz("hud", {"refresh": True, "hover": True})
+        self.sleep(0.6)
+        hb = hud.get("box") or {}
+        crop = {"x": hb["x"] - 420, "y": hb["y"] - 260, "w": (hb.get("w") or 60) + 520, "h": (hb.get("h") or 60) + 320, "units": "game"} if hb.get("x") is not None else None
+        self.shoot_crops("s4_event_hud", {"hud": crop})
+        hc = self.cz("hud_click", {"direct": True})
+        opened = bool(hc.get("after_simulated") or hc.get("after_direct"))
+        self.sleep(0.6)
+        m1 = self.cz("message_read")
+        self.shoot("s4_event_under")
+        cr = self.cz("cross")
+        self.sleep(0.6)
+        m2 = self.cz("message_read")
+        self.shoot("s4_event_back")
+        clicks, w = self.answer_events()
+        tip_text = (hud.get("tooltip") or {}).get("text") or ""
+        self.reasons["S4.4 HUD tooltip with the message up"] = tip_text
+        e1, e2 = m1.get("events") or {}, m2.get("events") or {}
+        hidden = m1.get("is_open") is True and e1.get("from_root") is False
+        back = m2.get("is_open") is False and e2.get("from_root") is True and cr.get("open") is False
+        up = w.get("up") or []
+        stale = not up and w.get("blocker") not in (None, "none")
+        measured = (f"{source}; before: events {m0.get('events')}, layouts {m0.get('layouts')}, blocker {(m0.get('blocker') or {}).get('adapter')}; HUD button "
+                    f"{hud.get('state')}, tooltip «{tip_text}»; opened by the HUD's click {hc.get('after_simulated')}, by its handler {hc.get('after_direct')}; "
+                    f"while open: panel {m1.get('is_open')}, events {e1}; after the cross: panel {m2.get('is_open')}, events {e2}, layouts {m2.get('layouts')}; "
+                    f"answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}")
+        if up:
+            verdict = f"FAILED: the session could not dismiss the message ({'; '.join(up)})"
+            status = "failed"
+        elif stale:
+            verdict, status = "MOD: stale blocker", "failed"
+        elif not opened:
+            verdict, status = "FAILED: the panel did not open over the message", "failed"
+        else:
+            verdict = "ok" if hud.get("state") != "inactive" and hidden and back else "differs"
+            status = verdict
+        self.row("S4.4", expected, measured, verdict, "s4_event_hud_hud.png, s4_event_under.png, s4_event_back.png")
+        return status, f"S4.4 {verdict}: {measured}", {"hud": hud, "click": hc, "open": m1, "cross": cr, "after_cross": m2, "answered": clicks, "after": w}
+
+    # -- S4.5 (was B.3) ONE incident by script while the panel and the picker are open in the player's turn: the panel STAYS open (since 27.11.2026
+    # an incident no longer closes it), the game's message is hidden under it within 0.5 s (read by the game's timer 500 ms after the game heard the
+    # incident), the cross closes the panel and the message is back; answered by its tick
     def sincident(self):
         g, _ = self.c["plan"]["hire"]
-        expected = "incident by script with the panel and picker open: the panel closes itself"
+        expected = ("incident by script with the panel and the picker open: the panel stays open, the message hidden within 0.5 s; the cross closes it and "
+                    "the message is back")
         try:
-            pre = self.establish("B.3")
+            pre = self.establish("S4.5")
             op = self.cz("open_picker", {"group": g})
             self.sleep(0.5)
             before = op.get("look") or {}
             if not op.get("opened") or not before.get("is_open"):
-                raise Precondition(f"precondition failed (B.3): the panel did not open by S.open: «{op.get('why')}», blocker {before.get('blocker')}")
+                raise Precondition(f"precondition failed (S4.5): the panel did not open by S.open: «{op.get('why')}», blocker {before.get('blocker')}")
         except Precondition as e:
-            self.row("B.3", expected, str(e), "precondition failed", "")
+            self.row("S4.5", expected, str(e), "precondition failed", "")
             return "failed", str(e), {}
         self.cz("log_mark")
-        key, tried, r = self.fire_incident()
-        logs = (self.cz("log_since", {"has": "[ship screen]"}).get("lines")) or []
-        self.shoot("ch_incident")
-        seen = r.get("look") or {}
-        clicks, w = self.answer_events()
+        key, tried = None, []
+        for k in self.c["incidents"]:
+            r = self.cz("incident_open", {"key": k}, 30)
+            heard = r.get("heard") or []
+            for _ in range(5):
+                if heard:
+                    break
+                self.sleep(1.0)
+                heard = self.cz("late_read").get("heard") or []
+            tried.append((k, r.get("call"), bool(heard)))
+            if heard:
+                key = k
+                break
         if not key:
-            self.row("B.3", expected, f"no incident issued: {tried}", "not measured", "ch_incident.png")
-            return "not_measured", f"no incident was issued by the game: {tried}", {"tried": tried, "read": r}
-        root = seen.get("root") or {}
-        closed = [l for l in logs if "] closed" in l]
-        gone = not seen.get("is_open") and not seen.get("topmost_on") and isinstance(root, dict) and root.get("own") is False
-        verdict = "ok" if gone and closed else ("differs" if gone else "FAILED")
+            self.cz("close")
+            self.row("S4.5", expected, f"no incident issued: {tried}", "not measured", "")
+            return "not_measured", f"no incident was issued by the game: {tried}", {"tried": tried}
+        self.sleep(1.0)             # the game's timer reads 0.5 s after the game heard it
+        lr = self.cz("late_read")
+        self.shoot("s4_event_later")
+        late, now = lr.get("late") or {}, lr.get("now") or {}
+        logs = (self.cz("log_since", {"has": "[ship screen]"}).get("lines")) or []
+        cr = self.cz("cross")
+        self.sleep(0.6)
+        m2 = self.cz("message_read")
+        self.shoot("s4_event_later_back")
+        clicks, w = self.answer_events()
+        le, ne, e2 = late.get("events") or {}, now.get("events") or {}, m2.get("events") or {}
+        stayed = late.get("is_open") is True and now.get("is_open") is True
+        hidden = le.get("from_root") is False and ne.get("from_root") is False
+        back = m2.get("is_open") is False and e2.get("from_root") is True
+        closed_lines = [l for l in logs if "] closed" in l]
         up = w.get("up") or []
         stale = not up and w.get("blocker") not in (None, "none")
         measured = (f"before: open {before.get('is_open')}, pickers {before.get('pickers')} (precondition: answered {pre['answered']}); ONE incident {key} (tried {tried}); "
-                    f"then open {seen.get('is_open')}, holder {root}, windows {seen.get('windows')}, pickers {seen.get('pickers')}, blocker {seen.get('blocker')}; log "
-                    f"{closed or 'NO «closed» line'}; answered {len(clicks)} times by the visible path {clicks}; the game's windows after {up or 'none'}, the mod's "
-                    f"blocker after {w.get('blocker')}")
-        self.row("B.3", expected, measured, verdict, "ch_incident.png")
+                    f"0.5 s after the game heard it: panel {late.get('is_open')}, events {le}; 1 s after: panel {now.get('is_open')}, events {ne}, pickers "
+                    f"{(now.get('look') or {}).get('pickers')}; the log {[l for l in logs if 'incident' in l or 'message' in l or '] closed' in l][:4]}; after the cross: "
+                    f"panel {m2.get('is_open')}, events {e2}; answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}")
         if up:
-            return "failed", measured + "; the session could not dismiss the message", {"tried": tried, "read": r, "log": logs, "after": w}
-        if stale:
-            return "failed", measured + "; MOD: stale blocker", {"tried": tried, "read": r, "log": logs, "after": w}
-        return ("ok" if verdict == "ok" else ("failed" if verdict == "FAILED" else "differs")), measured, {"tried": tried, "read": r, "log": logs, "after": w}
+            verdict, status = f"FAILED: the session could not dismiss the message ({'; '.join(up)})", "failed"
+        elif stale:
+            verdict, status = "MOD: stale blocker", "failed"
+        elif not stayed or closed_lines:
+            verdict, status = "FAILED: the panel closed when the incident came", "failed"
+        else:
+            verdict = "ok" if hidden and back else "differs"
+            status = verdict
+        self.row("S4.5", expected, measured, verdict, "s4_event_later.png, s4_event_later_back.png")
+        return status, measured, {"tried": tried, "late": lr, "log": logs, "after_cross": m2, "after": w}
+
+    # -- S4.6 ONE dilemma by script (both choices change nothing) while the panel and the picker are open: the panel closes, the HUD button inactive
+    # with the dilemma's reason; answered by its visible choice
+    def sdilemma(self):
+        g, _ = self.c["plan"]["hire"]
+        expected = "a dilemma with the panel open: the panel closes (the log says why), the HUD button inactive with the dilemma's reason; answered by its choice"
+        try:
+            pre = self.establish("S4.6")
+            op = self.cz("open_picker", {"group": g})
+            self.sleep(0.5)
+            if not op.get("opened") or not (op.get("look") or {}).get("is_open"):
+                raise Precondition(f"precondition failed (S4.6): the panel did not open by S.open: «{op.get('why')}»")
+        except Precondition as e:
+            self.row("S4.6", expected, str(e), "precondition failed", "")
+            return "failed", str(e), {}
+        self.cz("log_mark")
+        d = self.cz("dilemma", {"key": self.c["dilemma"]}, 30)
+        heard = d.get("heard") or []
+        for _ in range(6):
+            if heard:
+                break
+            self.sleep(1.0)
+            heard = self.cz("dilemma_read").get("heard") or []
+        if not heard:
+            self.cz("close")
+            clicks, w = self.answer_events()
+            self.row("S4.6", expected, f"no dilemma issued: {d.get('call')}; answered {clicks}", "not measured", "")
+            return "not_measured", f"the game issued no dilemma ({d.get('call')})", {"dilemma": d}
+        self.sleep(1.0)
+        dr = self.cz("dilemma_read")
+        logs = (self.cz("log_since", {"has": "[ship screen]"}).get("lines")) or []
+        b = dr.get("blocker") or {}
+        status, text, h = self.dilemma_holds(b, f"ONE dilemma by script {self.c['dilemma']} (heard {heard})", "S4.6", "s4_dilemma")
+        closed = [l for l in logs if "] closed" in l]
+        look = dr.get("look") or {}
+        if look.get("is_open") or not closed:
+            for r in self.table:
+                if r["item"] == "S4.6":
+                    r["verdict"] = "FAILED: the panel stayed open over the dilemma" if look.get("is_open") else "differs: no «closed» line in the log"
+                    r["measured"] += f"; the panel after the dilemma: open {look.get('is_open')}, the log {closed or 'NO «closed» line'}"
+            status = "failed" if look.get("is_open") else ("differs" if status == "ok" else status)
+        else:
+            for r in self.table:
+                if r["item"] == "S4.6":
+                    r["measured"] += f"; the panel closed: the log {closed[:2]}"
+        return status, f"{text}; closed {closed[:2]}", {"dilemma": d, "read": dr, "log": logs, **h}
+
+    # -- S4.1 / S4.2 the stock horde tab hidden while the panel works; the army's tab stays the game's
+    TAB_RULE = "tab_horde_buildings not shown (own flag or from the root), the horde's slots not on the screen, the bindings answer"
+
+    def tab_ok(self, r):
+        t = r.get("tab") or {}
+        hidden = r.get("tab") == "none" or t.get("own") is False or t.get("from_root") is False
+        return hidden and not r.get("slots_on_screen") and r.get("bindings") is True
+
+    def tab_reads(self, label):
+        """Malakai selected three times, his army's tab clicked, the panel opened and closed: the tab read 300 ms after each."""
+        reads = []
+
+        def read(what):
+            self.sleep(0.3)
+            r = self.cz("tab_read")
+            reads.append((what, r))
+        for i in range(3):
+            self.cz("select_malakai")
+            read(f"select {i + 1}")
+        self.cz("tab_click", {"tab": "army"})
+        read("the army tab clicked")
+        op = self.cz("open_picker", {"group": self.c["plan"]["hire"][0]})
+        self.cz("close")
+        self.cz("select_malakai")
+        read(f"the panel opened ({op.get('opened')}) and closed, selected again")
+        return reads
+
+    def tab_row(self, item, label, reads, picture):
+        on_screen = [w for w, r in reads if (r.get("units_panel") or {}).get("from_root")]
+        bad = [w for w, r in reads if not self.tab_ok(r)]
+        text = "; ".join(f"{w}: tab {r.get('tab')} {r.get('tab_state')}, army {r.get('army_state')}, slots on screen {r.get('slots_on_screen')}, bindings "
+                         f"{r.get('bindings')}, units panel {r.get('units_panel')}, the mod's watch {r.get('mod_says')}" for w, r in reads)
+        if not on_screen:
+            verdict = "not measured: the units panel was never on the screen (Malakai's selection did not show it)"
+        else:
+            verdict = "ok" if not bad else f"FAILED: the tab back after {bad}"
+        self.row(item, f"{label}: {self.TAB_RULE}", text, verdict, picture)
+        return verdict
+
+    def stab(self):
+        try:
+            self.establish("S4.1")
+        except Precondition as e:
+            self.row("S4.1 (select)", self.TAB_RULE, str(e), "precondition failed", "")
+            return "failed", str(e), {}
+        reads = self.tab_reads("select")
+        self.shoot("s4_tab_after_select")
+        v = self.tab_row("S4.1 (select)", "after three selections of Malakai, his army's tab, the panel open/closed", reads, "s4_tab_after_select.png")
+        return ("ok" if v == "ok" else "not_measured" if v.startswith("not measured") else "failed"), v, {"reads": reads}
+
+    def stab_selected(self):
+        expected = "the watch off, the stock tab selected by its own click (its slots on the screen), the watch on: the army's tab selected, no slots on the screen"
+        self.cz("tab_watch", {"on": False})
+        try:
+            self.cz("select_malakai")
+            self.sleep(0.5)
+            self.cz("tab_click", {"tab": "horde"})
+            self.sleep(0.8)
+            r0 = self.cz("tab_read")
+            self.shoot("s4_tab_selected_before")
+        finally:
+            self.cz("log_mark")
+            self.cz("tab_watch", {"on": True})
+        self.sleep(0.8)
+        r1 = self.cz("tab_read")
+        self.shoot("s4_tab_was_selected")
+        # the watch clicks the army's tab only while the hidden tab is still the selected one: a click every 100 ms that never takes would show
+        # here as many lines «the stock horde tab: hidden, the army tab selected» (9b344ba logs each one that is not a plain «hidden»)
+        self.sleep(1.0)
+        lines = [l for l in (self.cz("log_since", {"has": "the stock horde tab"}).get("lines") or [])]
+        r1["log"] = lines[:6]
+        r1["army_clicks_logged"] = sum(1 for l in lines if "army tab selected" in l)
+        pre = "selected" in str(r0.get("tab_state")) and r0.get("slots_on_screen")
+        army = "selected" in str(r1.get("army_state"))
+        text = (f"with the watch off: tab {r0.get('tab')} {r0.get('tab_state')}, slots on screen {r0.get('slots_on_screen')}; the watch on, 0.8 s later: tab "
+                f"{r1.get('tab')} {r1.get('tab_state')}, army {r1.get('army_state')}, slots on screen {r1.get('slots_on_screen')}, bindings {r1.get('bindings')}, the mod "
+                f"{r1.get('mod_says')}; the mod's log in the 1.8 s after the watch came on: {r1['army_clicks_logged']} army-tab clicks, {r1['log']}")
+        if not pre:
+            verdict = "not measured: the stock tab did not open by its click with the watch off (precondition)"
+        else:
+            verdict = "ok" if self.tab_ok(r1) and army and r1["army_clicks_logged"] <= 2 else "differs"
+        self.row("S4.2", expected, text, verdict, "s4_tab_selected_before.png, s4_tab_was_selected.png")
+        return ("ok" if verdict == "ok" else "not_measured" if verdict.startswith("not measured") else "differs"), text, {"before": r0, "after": r1}
+
+    def stab_turns(self):
+        """S4.1 after the battle and five turn ends, and the bindings' canary after the tab's watch ran all of them."""
+        reads = self.tab_reads("turns")
+        self.shoot("s4_tab_after_turns")
+        v = self.tab_row("S4.1 (turns)", "after the battle and five turn ends", reads, "s4_tab_after_turns.png")
+        c = self.cz("canary")
+        bad = [k for k, x in c.items() if k not in ("watch", "hidden", "turn") and x is not True]
+        self.row("S4 canary", "the bindings after the tab's watch ran for the whole session (5 turn ends, a battle): the game's strings, the root, the turn, "
+                 "the tab's Id", f"turn {c.get('turn')}; the watch {c.get('watch')}, it hid the tab {c.get('hidden')} times; broken {bad or 'none'}; {c}",
+                 "ok" if not bad else "FAILED", "")
+        status = "failed" if bad or v.startswith("FAILED") else ("ok" if v == "ok" else "not_measured" if v.startswith("not measured") else "differs")
+        return status, f"{v}; canary broken {bad or 'none'}", {"reads": reads, "canary": c}
+
+    # -- S4.8 without memreader Plus, simulated by the crew module's own state (status «stock: …»): the hire refused, the gold untouched, the picker's
+    # foot = M.CREW_FIXED_FOOT, the HUD's tooltip with the reason; the status put back after
+    def sfixed(self):
+        g, _ = self.c["plan"]["hire"]
+        _, other = self.c["plan"]["other"]
+        expected = ("the crew module unable to write the seats (status «stock: …»; NOT a launch without memreader): the HUD button active with the reason in "
+                    "its tooltip; the picker's foot «Экипаж не меняется: нужен мод memreader Plus.»; a kind's click refused, the gold untouched, no order")
+        try:
+            self.establish("S4.8")
+        except Precondition as e:
+            self.row("S4.8", expected, str(e), "precondition failed", "")
+            return "failed", str(e), {}
+        st = self.cz("crew_stock", {"on": True})
+        try:
+            r = self.cz("pick_fixed", {"group": g, "option": other}, 60)
+            self.sleep(0.6)
+            self.shoot("s4_no_memreader_pick")
+            self.cz("close")
+            hud = self.cz("hud", {"refresh": True})
+        finally:
+            back = self.cz("crew_stock", {"on": False})
+        tip_text = (hud.get("tooltip") or {}).get("text") or ""
+        self.reasons["S4.8 the HUD tooltip without memreader"] = tip_text
+        self.reasons["S4.8 the picker's foot"] = r.get("picker_foot")
+        paid = (r.get("gold_before") or 0) - (r.get("gold_after") or 0)
+        ok = (r.get("picker_foot") == r.get("want_foot") and paid == 0 and r.get("order") is None and hud.get("state") != "inactive"
+              and "memreader" in tip_text)
+        text = (f"status {st.get('status')}; the picker's foot «{r.get('picker_foot')}» (its tooltip «{r.get('picker_tip')}»; want «{r.get('want_foot')}»); the click "
+                f"on {other}: gold {r.get('gold_before')} -> {r.get('gold_after')}, the model's order {r.get('order')}, the panel's foot «{r.get('foot')}»; the HUD "
+                f"button {hud.get('state')}, tooltip «{tip_text}»; the status put back: {back.get('status')}")
+        self.row("S4.8 (simulated)", expected, text, "ok" if ok else "differs", "s4_no_memreader_pick.png")
+        return ("ok" if ok else "differs"), text, {"pick": r, "hud": hud}
+
+    # -- S4.3 the army's own recruitment, the game's window (В7 (а)): last, it spends gold
+    def srecruit(self):
+        expected = "the army's recruitment button active, its window opens, a unit queued for gold (the treasury down)"
+        try:
+            self.establish("S4.3")
+        except Precondition as e:
+            self.row("S4.3", expected, str(e), "precondition failed", "")
+            return "failed", str(e), {}
+        self.cz("select_malakai")
+        self.sleep(0.8)
+        o = self.cz("recruit_open")
+        self.sleep(1.5)
+        r1 = self.cz("recruit_read", {"click": True})
+        self.sleep(1.2)
+        r2 = self.cz("recruit_read")
+        self.shoot("s4_recruit")
+        self.cz("recruit_close")
+        spent = (r1.get("gold") or 0) - (r2.get("gold") or 0)
+        text = (f"button_recruitment {o.get('button')} state {o.get('state')}, {o.get('clicked')}; the panels {r1.get('panels')} (shown: {r1.get('panel')}); the "
+                f"first recruitable card {r1.get('card')} {r1.get('card_clicked')}; gold {r1.get('gold')} -> {r2.get('gold')} (spent {spent}); units in the force "
+                f"{r1.get('units')} -> {r2.get('units')}")
+        if not r1.get("panel"):
+            verdict = "differs: no recruitment window on the screen" if o.get("clicked") == "sent" else "not measured: the recruitment button not on the screen"
+        elif not r1.get("card") or r1.get("card") == "none shown":
+            verdict = "not measured: the window opened, no recruitable card found by name (…_recruitable)"
+        else:
+            verdict = "ok" if spent > 0 and o.get("state") != "inactive" else "differs"
+        self.row("S4.3", expected, text, verdict, "s4_recruit.png")
+        return ("ok" if verdict == "ok" else "not_measured" if verdict.startswith("not measured") else "differs"), text, {"open": o, "read": r1, "after": r2}
 
     # -- A: the men of the battle read from memory: Malakai's own variant at his rail, the crew dwarf at the helm, nobody else his
     def malakai_check(self, text):
@@ -697,12 +987,70 @@ class CrewHireSession(ss.ShipSession):
         chk(f"{oseat} (the other side's seat 1): the hired kind's man, as {neighbour}", o_var is not None and o_var == n_var and o_var != rail, (seats.get(oseat), seats.get(neighbour)))
         return checks, len(seats)
 
+    @staticmethod
+    def men_weapons(text):
+        """{seat: missile weapon of its man} from the men read in battle memory (C.men: «i seat row var=… anim=… w=<weapon key | no_missile | ->»)."""
+        out = {}
+        for line in str(text).splitlines():
+            m = re.match(r"^\d+ (\S+) (\S+) var=\S+ anim=\S+ w=(\S+)", line)
+            if m and m.group(1) not in out:
+                out[m.group(1)] = m.group(3)
+        return out
+
+    def rail_fire(self, men, got, panel):
+        """H: Malakai fires his own rifle at the rail (9b344ba). Memory: his seat's man carries mtb_w_malakai_rail, nobody else does, the helm's man no
+        missile weapon. The ammunition module (src/tww3_mtb_ammo.lua report, read in the battle): a part «malakai rail <left>/<start> shots N» with
+        start = his own 90 (data: malakai_at_rail.weapon.ammo) and N > 0 (a shot counts only as a projectile of his weapon's own record, the stock
+        wh3_dlc25_dwf_malakai_rifle_bullet, shot by his man); the riflemen's part starts at the panel's number (E) and holds none of his shots.
+        -> (status for the step, rows text) and the table's rows."""
+        mk, side = self.c["malakai"], self.c["plan"]["side"]
+        gun = mk.get("weapon") or {}
+        seat, helm = mk["seats"][side], mk["helm_seat"]
+        w = self.men_weapons(men)
+        facts = []
+
+        def fact(what, ok, saw):
+            facts.append((what, bool(ok), saw))
+        fact(f"{seat}: his man carries {gun.get('key')}", w.get(seat) == gun.get("key"), w.get(seat))
+        others = sorted(s for s, k in w.items() if k == gun.get("key") and s != seat)
+        fact(f"nobody else carries {gun.get('key')}", not others, others or "none")
+        fact(f"{helm}: the engineer at the wheel, no missile weapon", w.get(helm) in ("-", "no_missile"), w.get(helm))
+        memory_ok = bool(w) and all(ok for _, ok, _ in facts)
+        report = str(got.get("ammo_report") or "")
+        m = re.search(r"malakai rail (\d+)/(\d+) shots (\d+)", report)
+        g, o = self.c["plan"]["hire"]
+        rm = re.search(rf"{g} {o} (\d+)/(\d+) shots (\d+)", report)
+        if self.fake:
+            ammo_verdict, ammo_text = "not measured", "fake: no battle, no ammunition module"
+        elif not m:
+            ammo_verdict, ammo_text = "differs", f"no part «malakai rail …» in the report «{report[:200]}»"
+        else:
+            left, start, shots = (int(x) for x in m.groups())
+            want = gun.get("ammo")
+            rifles = f"riflemen {rm.group(1)}/{rm.group(2)} shots {rm.group(3)} (the panel's {panel})" if rm else "no riflemen's part"
+            r_ok = bool(rm) and (panel is None or int(rm.group(2)) == panel)
+            ammo_ok = start == want and shots > 0 and r_ok
+            ammo_verdict = "ok" if ammo_ok else ("differs: he did not fire" if shots == 0 else "differs")
+            ammo_text = (f"malakai rail {left}/{start} shots {shots} (want start {want}, shots > 0; the fight waited for his first shot: "
+                         f"{got.get('group_fired_after')} s, the fire frames at {got.get('fire_frames_at')}); {rifles}")
+        mem_text = "; ".join(f"{'ok' if ok else 'FAIL'} {what} (saw {saw})" for what, ok, saw in facts) if w else "no men read"
+        self.row("H (memory)", f"his seat's man carries {gun.get('key')} (battle memory, C.men w=), nobody else, the helm none",
+                 mem_text + (" [fake: from the seat plan and the pack's tables]" if self.fake else ""), "ok" if memory_ok else "FAILED", "men_crew_hire.txt")
+        self.row("H (fire)", f"the ammunition report's own part «malakai rail <left>/<start> shots N»: start {gun.get('ammo')}, N > 0; the riflemen's part "
+                 "starts at the panel's number and holds none of his shots", ammo_text, ammo_verdict, "stats_crew_hire.txt")
+        frames = ", ".join(f"crew_hire_{n}.png, crew_hire_firing_{n}.png" for n in ("mal_right_from_right", "mal_right_from_deck", "mal_right", "mal_right_face"))
+        self.row("H (look)", "at deployment and while firing: the rifle in his hands, no second rifle on his back, the axe on his belt/back (be_prop_1), "
+                 "his body at the neighbours' depth (not 0.5–1 m forward)", "pictures only (judged by eye)" if not self.fake else "not measured (fake)",
+                 "see pictures" if not self.fake else "not measured", frames)
+        status = "failed" if not memory_ok else ("ok" if ammo_verdict in ("ok", "not measured" if self.fake else "ok") else "differs")
+        return status, f"H: memory {mem_text}; fire {ammo_verdict}: {ammo_text}"
+
     def fake_men(self):
         """The fake has no battle: the men a battle would read, from the crew module's seat plan and the pack's rows (their variants)."""
         plan = self.crew().get("plan") or {}
         lines = ["script (fake: the crew module's seat plan, the pack's battle_personalities -> variants)"]
         for i, (seat, row) in enumerate(sorted(plan.items())):
-            lines.append(f"{i} {seat} {row} var={self.fake_variants.get(row, '?')} anim=- w=- at 0 0 0")
+            lines.append(f"{i} {seat} {row} var={self.fake_variants.get(row, '?')} anim=- w={self.fake_weapons.get(row, '?')} at 0 0 0")
         text = "\n".join(lines)
         (self.dir / "men_crew_hire.txt").write_text(text, encoding="utf-8")
         return text
@@ -724,8 +1072,13 @@ class CrewHireSession(ss.ShipSession):
                 # the overview frames first (crew_hire_right is the analysis' reference of the battle's light), then the seats' close frames placed from
                 # the men's own positions (Session.seat_shots: every candidate shot, the analysis keeps the first the rigging does not block); the same
                 # four again 3 s into the crew's fire, the battle slowed to a tenth meanwhile
-                self.s.battle({"label": "crew_hire", "from_game": True, "ammo_report": True, "fight": 90, "shots": ["right", "left", "wheel_30", "deck", "helm_close"],
-                               "seat_shots": SEAT_FRAMES, "fire_seat_shots": SEAT_FRAMES, "fire_shot_after": 3, "fight_cam": "right"})
+                # H: the fight lasts until Malakai's own rifle has fired (the ammunition module's group «malakai»: projectiles of his weapon's record
+                # shot by his man), then 12 s more, at most FIGHT_LIMIT s; C.order flies the barge to within 120 m of the nearest enemy and attacks it,
+                # inside his rifle's range of 180 m (the crew's crossbows reach as far); the fire frames are taken at HIS first counted shot (else 30 s
+                # into the crew's fire)
+                self.s.battle({"label": "crew_hire", "from_game": True, "ammo_report": True, "fight": FIGHT_LIMIT, "shots": ["right", "left", "wheel_30", "deck", "helm_close"],
+                               "seat_shots": SEAT_FRAMES, "fire_seat_shots": SEAT_FRAMES, "fire_shot_after": 2, "fight_cam": "right",
+                               "until_shots": "malakai", "fire_frames_on": "malakai"})
             finally:
                 self.s.save_result = saver
                 self.s.malakai = None
@@ -754,8 +1107,9 @@ class CrewHireSession(ss.ShipSession):
                  e_verdict, "ch_unit_window_window.png")
         want = self.c["group_seats"] + 1        # every seat of a group and the helm
         seats_ok = self.fake or (got.get("seats_ok") == want and not got.get("seats_bad") and got.get("back_on_map"))
-        status = "failed" if not a_ok else ("ok" if seats_ok and e_verdict in ("ok", "not measured" if self.fake else "ok") else "differs")
-        return status, (f"Malakai from memory: {'; '.join(('ok ' if c['ok'] else 'FAIL ') + c['check'] + ' got ' + str(c['got']) for c in checks)}; seats as the old module chose them: "
+        h_status, h_text = self.rail_fire(men, got, panel)
+        status = "failed" if not a_ok or h_status == "failed" else ("ok" if seats_ok and h_status == "ok" and e_verdict in ("ok", "not measured" if self.fake else "ok") else "differs")
+        return status, (f"{h_text}; Malakai from memory: {'; '.join(('ok ' if c['ok'] else 'FAIL ') + c['check'] + ' got ' + str(c['got']) for c in checks)}; seats as the old module chose them: "
                         f"{got.get('seats_ok')} of {want} good, bad {got.get('seats_bad')}; fired {got.get('fired')}, kills {got.get('kills')}, the barge's hp {got.get('hp')}; "
                         f"the battle's ammunition {got.get('ammo_report')} (start {start}, the panel's {panel}); pictures {frames}; back on the map {got.get('back_on_map')}"), \
             {**got, "malakai_checks": checks}
@@ -769,7 +1123,16 @@ class CrewHireSession(ss.ShipSession):
         b = getattr(self, "before_battle", {}) or {}
         same = c.get("old") == b.get("old") and c.get("plan") == b.get("plan")
         g, o = self.c["plan"]["hire"]
-        return ("ok" if same and c["bridge"]["attached"] and c2.get("gold") == c.get("gold") else "differs"), \
+        # S4.1 after the battle: the campaign Lua started again, the screen's watch with it (S.start); the tab read after selections
+        reads = []
+        for i in range(2):
+            self.cz("select_malakai")
+            self.sleep(0.3)
+            reads.append((f"after the battle, select {i + 1}", self.cz("tab_read")))
+        self.shoot("s4_tab_after_battle")
+        tab_v = self.tab_row("S4.1 (battle)", "after the battle (the campaign Lua anew)", reads, "s4_tab_after_battle.png")
+        base_ok = same and c["bridge"]["attached"] and c2.get("gold") == c.get("gold")
+        return ("failed" if tab_v.startswith("FAILED") else "ok" if base_ok and (tab_v == "ok" or tab_v.startswith("not measured")) else "differs"), \
             (f"after the battle: screen by {d.get('how')}; bridge attached {c['bridge']['attached']}; the crew {'as before the battle' if same else 'CHANGED: ' + str(c.get('old'))}; "
              f"the model {g} {c['groups'][g].get('standing')}; gold {c.get('gold')} then {c2.get('gold')} (a load moves nothing); the barge's strength {barge.get('strength')} "
              f"(what the battle took), harpoon bundle {barge.get('harpoon_off')}"), {"crew": c, "barge": barge}
@@ -983,15 +1346,22 @@ class CrewHireSession(ss.ShipSession):
                  ("unit_window", "E, F: the hired kind's unit window (ammunition, bonus line) and the picker's upkeep line, read back from the game's components", self.sunit_window),
                  ("turn_hire", "turn end 3 with the panel and the picker OPEN (B.1: gone during the AI's turn); the order stands; the upkeep once; the new turn's moments kept",
                   self.sturn_hire),
-                 ("moment", "B.2: the turn start's dilemma or event (or an incident by script): the HUD button, its click and S.open refused; answered, the panel opens",
-                  self.smoment),
-                 ("incident", "B.3: an incident by script with the panel and the picker open: the panel closes itself", self.sincident),
-                 ("battle", "ONE battle: Malakai's and the helm's men from memory (A), close frames and the fire, the ammunition against the panel's (E)", self.sbattle),
-                 ("after_battle", "the campaign Lua again: the bridge, the crew, the gold, the barge's strength", self.safter_battle),
+                 ("moment", "B.2 / S4.4: the turn start's dilemma (holds the panel back) or event (or an incident by script: the panel opens over it, the "
+                  "message hidden while open, back after the cross)", self.smoment),
+                 ("incident", "S4.5 (was B.3): an incident by script with the panel and the picker open: the panel stays, the message hidden under it", self.sincident),
+                 ("dilemma", "S4.6: a dilemma by script (both choices change nothing) with the panel open: the panel closes, the HUD button inactive", self.sdilemma),
+                 ("tab", "S4.1: the stock horde tab hidden after selections of Malakai, his army's tab, the panel opened and closed", self.stab),
+                 ("tab_selected", "S4.2: the stock tab selected with the watch off; the watch on selects the army's tab, no slots on the screen", self.stab_selected),
+                 ("battle", "ONE battle: Malakai's and the helm's men from memory (A), his rifle (H: memory and the ammunition's own part), close frames and "
+                  "the fire at his first shot, the ammunition against the panel's (E)", self.sbattle),
+                 ("after_battle", "the campaign Lua again: the bridge, the crew, the gold, the barge's strength; S4.1 the tab after the battle", self.safter_battle),
                  ("demolish", "D: «Манекен» demolished by the panel's round button: the game's refund on the slot, the tooltip, the treasury; the panel closed", self.sdemolish),
                  ("turn_lose", "turn end 4: C the report on the first open (the HUD's mark, the foot, the clicks); D the money against the forecast", self.sturn_lose),
                  ("refund_two", "D: a level-II building (crew_weapons_2) stood by script and demolished", self.srefund_two),
                  ("turn_refund2", "turn end 5: the refund of level II, 900 (the level) or 1500 (the line)", self.sturn_refund2),
+                 ("tab_turns", "S4.1 after the battle and five turn ends; the bindings' canary after the tab's watch ran all of them", self.stab_turns),
+                 ("fixed", "S4.8 (simulated: the crew module's status «stock: …»): the hire refused with the reason, no gold taken", self.sfixed),
+                 ("recruit", "S4.3: the army's own recruitment (the game's window): opens, a unit queued for gold", self.srecruit),
                  ("save_final", "saved and read back at the end", self.ssave("at the end"))]
         how = "completed"
         try:
@@ -1008,7 +1378,7 @@ class CrewHireSession(ss.ShipSession):
                     raise pp.SessionAbort(f"step {no} {rec['status']}: {str(rec.get('answer'))[:800]}")
                 if no == "turn_hire" and "turn NOT back" in str(rec.get("answer")):
                     raise pp.SessionAbort("the hire's turn did not come back: no battle on an unknown crew")
-                if no in ("moment", "incident") and rec["status"] in ("failed", "timeout"):
+                if no in ("moment", "incident", "dilemma") and rec["status"] in ("failed", "timeout"):
                     # whatever the step left up is answered before the battle by the visible path (the battle's panel does not open over a dilemma);
                     # each later step establishes its own precondition all the same
                     try:
@@ -1102,6 +1472,11 @@ SEAT_FRAMES = ["mal_right", "mal_right_face", "seat1_left", "seat1_left_face", "
 BLOCKED_SHARE, DARK_OF_REF = 0.22, 0.5
 # C: the click «Пусто» this long after the open, by the game's own timer (the panel's read time is 1000 ms)
 CLICK_MS = 500
+# H: the fight's hard limit in real seconds (the battle at speed 3): long enough for his first shot after the crew's (run 20261115-102045: the crew
+# fired within 20 s of the attack); it ends 12 s after his first shot
+FIGHT_LIMIT = 150
+# S4.6: the game's dilemma made by its own builder with two choices that change nothing (mc_cult_of_haendryk.lua makes its loan dilemma from it)
+DILEMMA = "wh3_main_minor_cult_loan"
 
 
 def dark_share(Image, path, t):
@@ -1278,13 +1653,64 @@ local incident_layout = make(layouts, 'incident_active', false)
 local incident_text = make(incident_layout, 'dy_title')
 local tick = make(make(make(events, 'button_set'), 'accept_holder'), 'button_accept')
 local queue = {}
+fake_dilemma_keys = {}         -- a queued message that is a dilemma (its layout, its visible choices; CampaignUI says it waits for an answer)
 local function show()
   local on = #queue > 0
-  events:SetVisible(on); incident_layout:SetVisible(on)
+  local dilemma = on and fake_dilemma_keys[queue[1]] == true
+  events:SetVisible(on); incident_layout:SetVisible(on and not dilemma); dl:SetVisible(dilemma)
   if on then incident_text:SetStateText(queue[1]) end
 end
 fake_events_queue = queue
 function fake_push_event(key) queue[#queue + 1] = key; show() end
+CampaignUI.DoesEventTypeRequireResponse = function() return #queue > 0 and fake_dilemma_keys[queue[1]] == true end
+-- the game's dilemma builder (mc_cult_of_haendryk.lua): the custom dilemma is a queued message with a dilemma's layout and DilemmaIssuedEvent
+local payload = {text_display = function() end, clear = function() end}
+cm.create_payload = function() return payload end
+cm.create_dilemma_builder = function(self, key) return {key = key, add_choice_payload = function() end} end
+cm.launch_custom_dilemma_from_builder = function(self, d, faction)
+  fake_dilemma_keys[d.key] = true
+  fake_push_event(d.key)
+  fake_fire('DilemmaIssuedEvent', nil, {dilemma = function() return d.key end, faction = function() return f end})
+end
+core:add_listener('fake_dilemma_choice', 'ComponentLClickUp', function(c) return c.string == 'choice_button' end, function(c)
+  local ok, b = pcall(UIComponent, c.component)
+  if not (ok and b and b:VisibleFromRoot() and #queue > 0 and fake_dilemma_keys[queue[1]]) then return end
+  table.remove(queue, 1); show()
+end, true)
+-- the units panel of a selected character (ui/campaign ui/units_panel.twui.xml): its tab group with the army's tab and the stock horde tab of
+-- buildings, the horde's slots under it while that tab is the selected one; a selection shows the stock tab again (run 20261104-191708) and the
+-- game says CharacterSelected; each tab's click selects it
+local units = make(root, 'units_panel')
+local main = make(units, 'main_units_panel')
+local tabs = make(main, 'tabgroup')
+local tab_army = make(tabs, 'tab_army'); tab_army:SetState('selected')
+local tab_horde = make(tabs, 'tab_horde_buildings'); tab_horde:SetState('active')
+local slot_list = make(main, 'horde_slot_list', false)
+local function select_tab(t)
+  tab_army:SetState(t == tab_army and 'selected' or 'active'); tab_horde:SetState(t == tab_horde and 'selected' or 'active')
+  slot_list:SetVisible(t == tab_horde)
+end
+core:add_listener('fake_units_tabs', 'ComponentLClickUp', function(c) return c.string == 'tab_army' or c.string == 'tab_horde_buildings' end, function(c)
+  local ok, b = pcall(UIComponent, c.component)
+  if ok and b and b:VisibleFromRoot() then select_tab(b) end
+end, true)
+-- the army's recruitment (the game's window, В7 (а)): its button under the units panel, the window with a recruitable card; the card's click
+-- queues the unit for its price (the fake's guess: 400; the game's answer is S4.3's)
+local rbtn = make(make(main, 'button_group_army'), 'button_recruitment'); rbtn:SetState('active')
+local rpanel = make(root, 'units_recruitment', false)
+make(make(rpanel, 'listview'), 'wh_main_dwf_inf_miners_0_recruitable')
+core:add_listener('fake_recruit', 'ComponentLClickUp', function(c) return c.string == 'button_recruitment' or c.string == 'wh_main_dwf_inf_miners_0_recruitable' end, function(c)
+  if c.string == 'button_recruitment' then rpanel:SetVisible(true) elseif rpanel:Visible() then cm:treasury_mod('wh3_dlc25_dwf_malakai', -400) end
+end, true)
+local ccc = common.call_context_command
+common.call_context_command = function(obj, id, expr)
+  if type(expr) == 'string' and expr == 'SelectAndZoom(false)' then
+    tab_horde:SetVisible(true)
+    fake_fire('CharacterSelected', nil, {character = function() return m end})
+    return
+  end
+  return ccc(obj, id, expr)
+end
 local uim0 = cm.get_campaign_ui_manager
 fake_event_flag = nil          -- a break may hold the ui manager's flag (stale_blocker)
 cm.get_campaign_ui_manager = function()
@@ -1373,9 +1799,22 @@ core.add_listener = function(self, name, ...) if name == 'tww3_mtb_ship_turn_end
 local trig = cm.trigger_incident
 cm.trigger_incident = function(...) local r = trig(...); if r then fake_event_flag = true end; return r end
 """),
+    # 9b344ba's rifle gone: Malakai's rail rows lose their weapon in the pack's tables (battle_entity_stats none, every name kept): H must fail from
+    # the men's weapons in battle memory (the fake's men: the seat plan over the pack's tables), not from a row's name
+    "no_rail_weapon": ("battle", None),
+    # the stock horde tab comes back: the screen's watch never runs (its 100 ms timer and its listeners are not added), the game shows the tab with
+    # every selection of Malakai: S4.1 must fail
+    "tab_back": ("tab", r"""
+local add = core.add_listener
+core.add_listener = function(self, name, ...) if name == 'tww3_mtb_ship_horde_selected' or name == 'tww3_mtb_ship_horde_panel' then return end; return add(self, name, ...) end
+local tm = core:get_tm()
+local rep = tm.repeat_real_callback
+tm.repeat_real_callback = function(self, fn, ms, name) if name == 'mtb_ship_horde_tab' then return end; return rep(self, fn, ms, name) end
+"""),
 }
 # what the failing step must say for these breaks; and no cascade: every later step that fails says «precondition failed»
-BREAK_SAYS = {"event_stays": "could not dismiss", "stale_blocker": "MOD: stale blocker"}
+BREAK_SAYS = {"event_stays": "could not dismiss", "stale_blocker": "MOD: stale blocker", "no_rail_weapon": "FAIL ap_crew_right_1: his man carries",
+              "tab_back": "FAILED: the tab back"}
 # the fake's turn start with a message of its own: turn 5, the turn after turn end 4 (turn_lose): C must answer it, then open by the HUD
 FAKE_TURN_EVENTS = {5: "fake_turn_start_message"}
 
@@ -1418,10 +1857,13 @@ def fake_main(config_path, broken=None):
     print("the HUD's panel module, switch:", rt.globals().fake_load_ui(files[ss.CREW_UI].decode("utf-8")))
     print("first tick, the crew module:", rt.globals().fake_load_crew(files[CREW].decode("utf-8")), "| the HUD's panel started:", rt.globals().fake_start_ui())
     # the fake's battle: the men a battle would read are the crew module's seat plan with the pack's rows' variants (the break swaps them)
-    tables = seat_models.pack_tables(files, json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")))
+    layouts = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")) | json.loads((REPO / "data" / "weapon_layouts.json").read_text(encoding="utf-8"))
+    tables = seat_models.pack_tables(files, layouts, ("battle_personalities", "variants", "battle_entity_stats", "missile_weapons"))
     mk = cfg["crew"]["malakai"]
     if broken == "swap_models":
         seat_models.swap_malakai_variants(tables, [f"mtb_bp_malakai_rail_{side}" for side in mk["seats"]], mk["helm_crew"])
+    if broken == "no_rail_weapon":
+        seat_models.break_rail_weapon(tables, [f"mtb_bp_malakai_rail_{side}" for side in mk["seats"]])
 
     def transport(code, wait):
         try:
@@ -1435,6 +1877,13 @@ def fake_main(config_path, broken=None):
     session.safe_end_turn = lambda: transport("return fake_end_turn()", 10).get("ok") is True
     s = CrewHireSession(cfg, transport, session, run_dir, fake=True)
     s.fake_variants = {r["key"]: r.get("variant") for r in tables.get("battle_personalities", [])}
+    # the weapon a seat's man carries in the battle (C.men's w=): the row's stats -> its primary missile weapon, as the pack's tables have them
+    # (a stock row of the game, not in the pack: «?»)
+    stats = {r["key"]: r for r in tables.get("battle_entity_stats", [])}
+    s.fake_weapons = {}
+    for r in tables.get("battle_personalities", []):
+        st = r.get("battle_entity_stats")
+        s.fake_weapons[r["key"]] = "-" if not st else ((stats.get(st) or {}).get("primary_missile_weapon") or ("no_missile" if st in stats else "?"))
     how = s.run()
     log = rt.globals().fake_log
     (run_dir / "tww3_mtb_log.txt").write_text("\n".join(str(log[i]) for i in range(1, len(log) + 1)) + "\n", encoding="utf-8")
@@ -1453,7 +1902,8 @@ def fake_main(config_path, broken=None):
             later = names[names.index(step) + 1:] if step in names else []
             cascade = [no for no in later if s.results[no]["status"] in ("failed", "timeout") and "precondition failed" not in str(s.results[no]["answer"])]
             prec = [no for no in later if "precondition failed" in str(s.results[no]["answer"])]
-            caught = caught and says and not cascade and bool(prec)
+            # the message breaks leave the game's window up: the later steps that need the screen must each say «precondition failed»
+            caught = caught and says and ((not cascade and bool(prec)) if broken in ("event_stays", "stale_blocker") else True)
             note = (f"; it says «{BREAK_SAYS[broken]}»: {says}; later steps reporting their own precondition: {prec or 'none'}; a cascade (failed deep "
                     f"inside instead): {cascade or 'none'}")
         print(f"broken {broken}: " + (f"the dry run FAILS as it must: step {step} failed{note}" if caught else
@@ -1491,13 +1941,19 @@ def plan_text(args, limit):
         "     E/F: the crossbows' unit window and the picker's upkeep line read back from the game's components (crops);",
         "     B.1: turn end 3 with the panel AND the picker open (a picture 2 s into the AI's turn: nothing of ours; the log's «closed: <why>»);",
         "     the order stands (11 crossbows at boost 1, Malakai at ap_crew_right_1, mtb_bp_helm_crew at the helm; upkeep once, by the model);",
-        "     B.2: the new turn's dilemma/event left up (none: ONE stock incident without payload by script, the next key only if none was heard):",
-        "     the HUD button inactive with its reason, its click and S.open refused; the stock buttons technology and missions clicked over the",
-        "     message (a fact: do the game's own panels open over it?), closed again by CampaignUI.ClosePanel; the message answered by the VISIBLE",
-        "     path (events > button_set > accept_holder > button_accept, a dilemma's visible choice), the game's components show nothing up, only",
-        "     then the mod's blocker (still set: «MOD: stale blocker»), the panel opens by the HUD; B.3: ONE incident with the panel and the picker",
-        "     open: it closes; every later step first establishes its own precondition (no game window) or says «precondition failed: <window>»;",
+        "     B.2 / S4.4: the new turn's dilemma/event left up (none: ONE stock incident without payload by script, the next key only if none was",
+        "     heard): a dilemma: the HUD button inactive with its reason, its click and S.open refused (B.2); the stock buttons technology and",
+        "     missions clicked over the message (a fact), closed by CampaignUI.ClosePanel; S4.4: with the event message up the HUD button is active,",
+        "     the panel opens over it, the game's events panel is not shown while it is open, the cross closes it and the message is back; answered",
+        "     by the VISIBLE path, then nothing up and no blocker («MOD: stale blocker» otherwise); S4.5 (was B.3): ONE incident with the panel and",
+        "     the picker open: the panel STAYS, the message hidden within 0.5 s (the game's timer), back after the cross; S4.6: ONE dilemma by the",
+        "     game's builder (wh3_main_minor_cult_loan, both choices text_display dummy_do_nothing) with the panel open: it closes, the button",
+        "     inactive with the dilemma's reason, answered by its visible choice; S4.1: Malakai selected 3 times, his army's tab, the panel",
+        "     opened/closed: the stock horde tab not shown, no slots on the screen (300 ms after each); S4.2: the watch off, the stock tab opened by",
+        "     its click, the watch on: the army's tab selected; every later step first establishes its own precondition or says «precondition failed»;",
         "     ONE battle (A: men from memory: var=mtb_v_malakai_rail once at the right rail, mtb_v_helm_crew at the helm, no mtb_dwf_malakai_captain;",
+        "     H: his man carries mtb_w_malakai_rail; the fight goes on until the ammunition module counts HIS first shot (at most 150 s, then 12 s),",
+        "     the fire frames at that shot; the report's part «malakai rail <left>/90 shots N>0», the riflemen's part starts at the panel's number;",
         "     overview frames right, left, wheel_30, deck, helm_close; the seat frames mal_right(_face), seat1_left(_face) placed from the men's own",
         "     positions, outside the hull aft of the seat, three candidates each, again 3 s into the crew's fire at a tenth of the speed; the",
         "     candidate not outside the rail «misplaced» before the move; two frames of him from the deck and right cameras (9°, 7°); the",
@@ -1506,11 +1962,14 @@ def plan_text(args, limit):
         "     treasury), the panel closed; C/D: turn end 4: the turn start's messages answered, the HUD's «!», the first open BY THE HUD'S HANDLER",
         "     (FAILED if it does not open with nothing in the way), its foot (the crossbows leaving), «Пусто» by the game's timer 0.5 s after the open",
         "     in the same call (late: «not measured»), again 2 s",
-        "     later; the money against the forecast; D: «Тир» (level II) stood by script and demolished, turn end 5: 900 or 1500; save.",
+        "     later; the money against the forecast; D: «Тир» (level II) stood by script and demolished, turn end 5: 900 or 1500; S4.1 the tab",
+        "     again and the bindings' canary; S4.8 simulated (the crew module's status «stock: …»: the hire refused, no gold); S4.3 the army's",
+        "     recruitment window, a unit queued for gold (last: it spends gold); save.",
         "  4. STOP flag -> run_game.py closes only the game it started, waits until tasklist has no Warhammer3.exe, removes the lock;",
-        "     timeline.txt (G) and the analysis (py -3.10: close-ups, the seat frames chosen, the frames' brightness), the summary's table A-G.",
-        f"  hard limit {limit} s (~{limit // 60} min); expected 11-14 min (run 20261115-091818: 10 min 10 s; now the stock panels, the answers, the",
-        "  demolish and C that measure, 28 seat frames instead of 7).",
+        "     timeline.txt (G) and the analysis (py -3.10: close-ups, the seat frames chosen, the frames' brightness), the summary's table A-H, S4.",
+        f"  hard limit {limit} s (~{limit // 60} min); expected 15-20 min (run 20261115-102045 took about 11; now the fight waits for Malakai's",
+        "  shot, the stage-4 steps add about 4 min).",
+        "  --human-flag-ours: the neighbour's state/HUMAN_PLAYING is the author's flag for this run (read only, never removed; logged).",
     ])
 
 
@@ -1533,6 +1992,7 @@ def run(args):
     cfg = make_config()
     print(f"config {CONFIG}: keys {cfg['crew']['keys']}")
     print("checks before a launch (CLAUDE.md):")
+    sg.human_flag_ours(getattr(args, "human_flag_ours", False))
     rows = checks()
     for what, ok, blocking, detail in rows:
         print(f"  [{'ok' if ok else ('STOP' if blocking else 'note')}] {what}: {detail}")
@@ -1582,7 +2042,7 @@ def launch(args, cfg, limit):
     session.skip_intro = args.skip_intro
     session.current = {}
     movies = boot_movies()
-    cmd = [sys.executable, str(Path(__file__).resolve()), "_session", "--label", "crew_hire", "--timeout", str(limit + 120),
+    cmd = [sys.executable, str(Path(__file__).resolve()), "_session", "--label", "crew_hire", "--timeout", str(limit + 120)] + (["--human-flag-ours"] if args.human_flag_ours else []) + [
            "--packs", "harness", "campaign", "--user-mods", "memreader_plus.pack"]
     if not args.small:
         cmd += ["--set", "x_res=1920", "y_res=1080"]
@@ -1675,6 +2135,7 @@ def main(argv=None):
     ap.add_argument("--small", action="store_true")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     ap.add_argument("--stash-user-pack", action="store_true")
+    ap.add_argument("--human-flag-ours", action="store_true", help="launch with the neighbour's state/HUMAN_PLAYING present: the author's flag for this run (tools/shared_game.py; read only, never removed); without it the refusal stays")
     ap.add_argument("--option", action="append", default=[], metavar="skip_intro=0|1", help="skip_intro=0: the new campaign's intro played, today's waits")
     ap.add_argument("--break", dest="broken", choices=sorted(BREAKS), default=None,
                     help="the dry run with the mod broken on purpose in the fake: it must FAIL (exit 1) and name the step")

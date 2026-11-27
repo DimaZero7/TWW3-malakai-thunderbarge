@@ -66,7 +66,8 @@ function Z.unwatch_tab()
   return 'came back ' .. tostring(_G.mtb_tab_shown) .. ' times'
 end
 
-function Z.select() return P().select_malakai() end
+-- the probe hides and watches the stock tab itself: with the new panel on, its own watch (src/tww3_mtb_ship_screen.lua S.horde_tab) is off first
+function Z.select() P().stock_tab_watch(false); return P().select_malakai() end
 function Z.deselect() CampaignUI.ClearSelection(); return 'cleared' end
 
 function Z.siblings()

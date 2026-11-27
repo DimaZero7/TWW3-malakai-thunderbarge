@@ -340,6 +340,10 @@ def checks():
     out = []
     out.append(("no Warhammer3.exe in tasklist", not rb.game_running(), True, "tasklist /FI IMAGENAME eq Warhammer3.exe"))
     for what, path in sg.marks():
+        if path.exists() and sg.human_waived(what, path):
+            # --human-flag-ours (tools/shared_game.py): the author's flag for this run; read only, never removed
+            out.append((f"{what}: taken as ours (--human-flag-ours)", True, True, f"{path} exists; launching with it, not touched"))
+            continue
         out.append((f"no {what}", not path.exists(), True, str(path)))
     out.append(("the neighbour's state folder exists (our lock goes there; not created by us)", sg.NEIGHBOUR_STATE.is_dir(), True, str(sg.NEIGHBOUR_STATE)))
     try:
@@ -1536,6 +1540,7 @@ def run(args):
     built = build_pack()
     print(f"pack {PACK}: {built['harness']} ({len(built['harness_files'])} files), {built['campaign']} {built['campaign_bytes']} bytes (a copy of {CAMPAIGN_PACK_DIR})")
     print("checks before a launch (CLAUDE.md):")
+    sg.human_flag_ours(getattr(args, "human_flag_ours", False))
     rows = checks()
     for what, ok, blocking, detail in rows:
         print(f"  [{'ok' if ok else ('STOP' if blocking else 'note')}] {what}: {detail}")
@@ -1581,7 +1586,7 @@ def launch(args, cfg, limit):
     session = cc.Session("port_probe", started + limit)
     session.skip_intro = args.skip_intro
     session.current = {}
-    cmd = [sys.executable, str(Path(__file__).resolve()), "_session", "--label", "port_probe", "--timeout", str(limit + 120),
+    cmd = [sys.executable, str(Path(__file__).resolve()), "_session", "--label", "port_probe", "--timeout", str(limit + 120)] + (["--human-flag-ours"] if args.human_flag_ours else []) + [
            "--packs", "harness", "campaign", "--user-mods", "memreader_plus.pack"]
     if not args.small:
         cmd += ["--set", "x_res=1920", "y_res=1080"]
@@ -1655,6 +1660,8 @@ def main(argv=None):
     ap.add_argument("--small", action="store_true")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     ap.add_argument("--stash-user-pack", action="store_true")
+    ap.add_argument("--human-flag-ours", action="store_true", help="launch with the neighbour's state/HUMAN_PLAYING present: the author's flag for "
+                    "this run (tools/shared_game.py; read only, never removed); without it the refusal stays")
     ap.add_argument("--option", action="append", default=[], metavar="skip_intro=0|1", help="skip_intro=0: the new campaign's intro played, today's waits")
     args = ap.parse_args(argv)
     args.skip_intro = skip_intro_args(args.option)

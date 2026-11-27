@@ -697,10 +697,192 @@ function I.raze_read(a)
   return out
 end
 
+-- ---------------- stage 4 (docs/design/port-to-game.md 9.3): the stock horde tab, the message under the panel, a dilemma, no memreader ----------------
+-- The stock horde tab of buildings and the army's tab, by their paths only (src/tww3_mtb_ship_uic.lua ENGINE.horde_tab_path: never a walk over
+-- the game's components; a walk of the units panel broke the bindings, run 20261104-191037)
+local function by_path(...) local ok, c = pcall(find_uicomponent, root_ui(), ...); return ok and c or nil end
+local function horde_tab() return by_path('units_panel', 'main_units_panel', 'tabgroup', 'tab_horde_buildings') end
+local function army_tab() return by_path('units_panel', 'main_units_panel', 'tabgroup', 'tab_army') end
+local function state_of(u) if not u then return nil end; local ok, s = pcall(function() return u:CurrentState() end); return ok and s or nil end
+-- the tab as the game holds it: shown (own flag, from the root), its state, the army tab's state, the horde's slots on the screen, the bindings
+-- (Id() a string); the mod's own account beside (S.horde_tab_on, how often it hid the tab), never instead
+function I.tab_read()
+  local s = screen()
+  local t, a = horde_tab(), army_tab()
+  local out = {tab = t and vis(t) or 'none', tab_state = state_of(t), army = a and vis(a) or 'none', army_state = state_of(a)}
+  local list = find_uicomponent(root_ui(), 'horde_slot_list')
+  out.slots_on_screen = list and vfr(list) or false
+  local okb, id = pcall(function() return core:get_ui_root():Id() end)
+  out.bindings = okb and type(id) == 'string'
+  local up = by_path('units_panel')
+  out.units_panel = up and vis(up) or 'none'
+  out.mod_says = {watch = s and s.horde_tab_on or false, hidden = s and s.horde_tab_hidden or 0}
+  if s and s.game and s.game.malakai_selected then local ok, v = pcall(s.game.malakai_selected); out.malakai_selected = ok and v or ('ERR ' .. flat(v)) end
+  return out
+end
+-- Malakai selected as the player selects him (the game's own command, tools/tests/prog_lib.lua select_malakai), no read in the same call
+function I.select_malakai()
+  local ok, e = pcall(function()
+    pcall(function() CampaignUI.ClearSelection() end)
+    common.call_context_command('CcoCampaignCharacter', tostring(PP.malakai():command_queue_index()), 'SelectAndZoom(false)')
+  end)
+  return {selected = ok, err = (not ok) and flat(e) or nil}
+end
+-- a tab of the units panel clicked as the player's click arrives (SimulateLClick); 'horde' only with the watch off (S4.2)
+function I.tab_click(a)
+  local u = a.tab == 'horde' and horde_tab() or army_tab()
+  if not u then return {clicked = false, why = 'no ' .. tostring(a.tab) .. ' tab'} end
+  local ok, e = pcall(function() u:SimulateLClick() end)
+  return {clicked = ok, err = (not ok) and flat(e) or nil}
+end
+-- the screen's watch of the tab on or off (S.horde_tab): off shows the tab again (the panel's own failure path)
+function I.tab_watch(a)
+  local s = screen()
+  s.horde_tab(a.on and true or false)
+  return {on = s.horde_tab_on}
+end
+-- the panel closed by its own cross (the player's way: S.click of the cross, src/tww3_mtb_ship_screen.lua)
+function I.cross()
+  local s = screen()
+  s.click('mtb_ship_close')
+  return {open = s.is_open(), look = look()}
+end
+-- the game's events panel and the panel: what the player sees now
+function I.message_read()
+  local s = screen()
+  local e = events_panel()
+  local lay, shown = e and find_uicomponent(e, 'event_layouts') or nil, {}
+  if lay then for _, k in ipairs(kids(lay)) do if vfr(k) then shown[#shown + 1] = uid(k) end end end
+  local okb, b = pcall(I.blocker)
+  return {events = e and vis(e) or 'none', layouts = shown, is_open = s and s.is_open() or false, look = look(), blocker = okb and b or {adapter = 'ERR ' .. flat(b)}}
+end
+-- the panel open (as the HUD's button opens it: its handler), then ONE incident: the message must go under the panel at once (the watch hides it
+-- within 250 ms), the panel stays; the events panel read 0.5 s after the game heard the incident, by the game's own timer
+function I.incident_open(a)
+  ST.late = nil
+  core:remove_listener('tww3_mtb_ch_incident_late')
+  core:add_listener('tww3_mtb_ch_incident_late', 'IncidentOccuredEvent', true, function()
+    core:remove_listener('tww3_mtb_ch_incident_late')
+    pcall(function()
+      core:get_tm():real_callback(function() local ok, m = pcall(I.message_read); ST.late = ok and m or {err = flat(m)} end, 500, 'tww3_mtb_ch_message_late')
+    end)
+  end, true)
+  return I.incident(a)
+end
+function I.late_read() return {late = ST.late, heard = ST.incidents or {}, now = I.message_read()} end
+-- ONE dilemma by script whose two choices change nothing (the game's own builder, as mc_cult_of_haendryk.lua makes its loan dilemma; both
+-- payloads text_display dummy_do_nothing): the game's DilemmaIssuedEvent and its panel, nothing else
+ST.dilemmas = ST.dilemmas or {}
+function I.dilemma(a)
+  ST.dilemmas = {}
+  core:remove_listener('tww3_mtb_ch_dilemma')
+  core:add_listener('tww3_mtb_ch_dilemma', 'DilemmaIssuedEvent', true, function(c)
+    local okk, k = pcall(function() return c:dilemma() end)
+    ST.dilemmas[#ST.dilemmas + 1] = okk and tostring(k) or 'issued'
+  end, true)
+  local ok, e = pcall(function()
+    local d = cm:create_dilemma_builder(a.key)
+    local p = cm:create_payload()
+    for _, choice in ipairs({'FIRST', 'SECOND'}) do
+      p:text_display('dummy_do_nothing')
+      d:add_choice_payload(choice, p)
+      p:clear()
+    end
+    cm:launch_custom_dilemma_from_builder(d, cm:get_faction(FACTION))
+  end)
+  return {key = a.key, call = ok and 'launched' or ('ERR ' .. flat(e)), heard = ST.dilemmas}
+end
+function I.dilemma_read() return {heard = ST.dilemmas or {}, blocker = I.blocker(), look = look(), hud = I.hud({refresh = true}), windows = I.game_windows()} end
+-- S4.8 without memreader Plus, as the crew module stands when it cannot write the seats (its status 'stock: <why>', src/tww3_mtb_crew.lua
+-- report; the adapter's crew_fixed reads it): set for this step only, put back after. NOT a launch without memreader: the module's own state
+function I.crew_stock(a)
+  local c = crew()
+  if a.on then ST.crew_status = c.status; c.status = 'stock: session test (S4.8, no memreader simulated)'
+  elseif ST.crew_status ~= nil then c.status = ST.crew_status; ST.crew_status = nil end
+  local s = screen()
+  if s.game and s.game.invalidate then pcall(s.game.invalidate) end
+  return {status = tostring(c.status)}
+end
+-- the picker of a place opened and a kind's card clicked, everything read back from the game's components: the foot of the picker, the panel's foot
+-- row, the gold, the model's order (the mod's own account, beside)
+function I.pick_fixed(a)
+  local s = screen()
+  local before = gold()
+  local r = I.open_picker({group = a.group})
+  if not r.opened then return r end
+  local v = view()
+  local ar = v.crewAreas[a.group]
+  local picker_foot = ar.foot and drawn(ar.foot) or nil
+  local picker_tip = ar.foot and tip(ar.foot).text or nil
+  s.click('mtb_crew_card_pick_' .. a.group .. ':' .. a.option)
+  v = view()
+  local foot, ftip = foot_drawn(v)
+  return {picker_foot = picker_foot, picker_tip = picker_tip, foot = foot, foot_tip = ftip, gold_before = before, gold_after = gold(),
+          order = s.M.crew_order(a.group), want_foot = s.M.CREW_FIXED_FOOT, hud = I.hud({refresh = true})}
+end
+-- S4.3 the army's own recruitment (the game's window, В7 (а)): the button by its path, its state; its click; the recruitment panel on the screen;
+-- the first recruitable unit card shown (a walk of the recruitment panel's VISIBLE subtree only, its id ending in _recruitable), clicked; gold
+local function ends(s, tail) return type(s) == 'string' and #s >= #tail and ssub(s, #s - #tail + 1) == tail end
+local function vfind_tail(u, tail, depth)
+  depth = depth or 0
+  if depth > 12 or not vfr(u) then return nil end
+  if ends(uid(u), tail) then return u end
+  for _, k in ipairs(kids(u)) do local f = vfind_tail(k, tail, depth + 1); if f then return f end end
+  return nil
+end
+local RECRUIT_BUTTON = {'units_panel', 'main_units_panel', 'button_group_army', 'button_recruitment'}
+local RECRUIT_PANELS = {'units_recruitment', 'recruitment_docker', 'recruitment_options'}
+function I.recruit_open()
+  local b = by_path(RECRUIT_BUTTON[1], RECRUIT_BUTTON[2], RECRUIT_BUTTON[3], RECRUIT_BUTTON[4]) or find_uicomponent(root_ui(), 'button_recruitment')
+  local out = {button = b and vis(b) or 'none', state = state_of(b), gold = gold()}
+  if b and vfr(b) then local ok, e = pcall(function() b:SimulateLClick() end); out.clicked = ok and 'sent' or flat(e) else out.clicked = 'not visible: not clicked' end
+  return out
+end
+function I.recruit_read(a)
+  local out = {gold = gold(), panels = {}}
+  local panel
+  for _, n in ipairs(RECRUIT_PANELS) do
+    local p = find_uicomponent(root_ui(), n)
+    out.panels[n] = p and vis(p) or 'none'
+    if p and vfr(p) and not panel then panel = p; out.panel = n end
+  end
+  if a and a.click and panel then
+    local card = vfind_tail(panel, '_recruitable')
+    out.card = card and path_of(card) or 'none shown'
+    if card then local ok, e = pcall(function() card:SimulateLClick() end); out.card_clicked = ok and 'sent' or flat(e) end
+  end
+  local okq, q = pcall(function() return PP.malakai():military_force():unit_list():num_items() end)
+  out.units = okq and q or nil
+  return out
+end
+function I.recruit_close()
+  local CUI = ENV.CampaignUI or _G.CampaignUI
+  local ok = false
+  for _, n in ipairs(RECRUIT_PANELS) do ok = pcall(function() CUI.ClosePanel(n) end) or ok end
+  return {closed = ok}
+end
+-- the bindings after the tab's watch ran for turns (port_probe.lua's canary: the game's strings, the root, the turn) and the tab's own Id
+function I.canary()
+  local out = {}
+  local function check(label, fn) local ok, v = pcall(fn); out[label] = ok and (v and true or false) or ('ERR ' .. flat(v)) end
+  check('sub_lua', function() return ssub('abcdef', 2, 3) == 'bc' end)
+  check('game string.sub', function() return string.sub('abcdef', 2, 3) == 'bc' end)
+  check('root Id string', function() return type(core:get_ui_root():Id()) == 'string' end)
+  check('root Width number', function() return type(core:get_ui_root():Width()) == 'number' end)
+  check('turn_number number', function() return type(cm:turn_number()) == 'number' end)
+  check('the horde tab Id string', function() local t = horde_tab(); return t == nil or type(t:Id()) == 'string' end)
+  check('the army tab state string', function() local t = army_tab(); return t == nil or type(t:CurrentState()) == 'string' end)
+  local s = screen()
+  out.watch = s and s.horde_tab_on or false
+  out.hidden = s and s.horde_tab_hidden or 0
+  out.turn = cm:turn_number()
+  return out
+end
+
 -- this file's own smoke: every read once, protected
 function CH.smoke()
   local lines = {}
-  for _, name in ipairs({'crew', 'barge', 'look', 'hud', 'log_mark', 'game_windows'}) do
+  for _, name in ipairs({'crew', 'barge', 'look', 'hud', 'log_mark', 'game_windows', 'tab_read', 'canary', 'message_read'}) do
     local ok, r = protect(I[name], {})
     lines[#lines + 1] = 'S\t' .. name .. '\t' .. (ok and 'ok' or ('ERR ' .. flat(r)))
   end

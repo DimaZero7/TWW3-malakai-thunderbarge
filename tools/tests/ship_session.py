@@ -1961,6 +1961,7 @@ def run(args):
     print(f"config {CONFIG}: {len(cfg['layouts'])} layouts, page states {cfg['page_states']}; user ui_scale {cfg['user_ui_scale']}")
     print("options (the probe's answers; None = the module's own):", ", ".join(f"{k}={v}" for k, v in cfg["options"].items()))
     print("checks before a launch (CLAUDE.md):")
+    sg.human_flag_ours(getattr(args, "human_flag_ours", False))
     rows = checks()
     for what, ok, blocking, detail in rows:
         print(f"  [{'ok' if ok else ('STOP' if blocking else 'note')}] {what}: {detail}")
@@ -2003,7 +2004,7 @@ def launch(args, cfg, limit):
     started = time.time()
     session = cc.Session("ship_panel", started + limit)
     session.skip_intro = args.skip_intro
-    cmd = [sys.executable, str(Path(__file__).resolve()), "_session", "--label", "ship_panel", "--timeout", str(limit + 120),
+    cmd = [sys.executable, str(Path(__file__).resolve()), "_session", "--label", "ship_panel", "--timeout", str(limit + 120)] + (["--human-flag-ours"] if args.human_flag_ours else []) + [
            "--packs", "harness", "campaign", "--user-mods", "memreader_plus.pack"]
     if not args.small:
         cmd += ["--set", "x_res=1920", "y_res=1080"]
@@ -2086,6 +2087,7 @@ def main(argv=None):
     ap.add_argument("--small", action="store_true")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     ap.add_argument("--stash-user-pack", action="store_true")
+    ap.add_argument("--human-flag-ours", action="store_true", help="launch with the neighbour's state/HUMAN_PLAYING present: the author's flag for this run (tools/shared_game.py; read only, never removed); without it the refusal stays")
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
                     help="a probe answer as an ENGINE / ASSUMED option (OPTIONS); skip_intro=0|1: the start (tools/crew_cycle.py Session.new_campaign)")
     args = ap.parse_args(argv)
