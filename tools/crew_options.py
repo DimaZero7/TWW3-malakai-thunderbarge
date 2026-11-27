@@ -449,7 +449,8 @@ def malakai_rows(t, stock, unit, stock_seat):
     on-foot definition (dwf_malakai_makaisson: his body dwf_malakai_01, his rifle on be_prop_3, his axe on be_prop_1), its scale, without the props
     rail.empty_props names.
     He shoots (the author, 27.11.2026: «Малакай: … стрелком»): the row's stats are ours (weapon.stats) with a copy of his on-foot rifle (weapon.from ->
-    weapon.key, its projectile the stock one, unchanged). A stock rifle seat's stats give it its missile weapon the same way; the rifle crew's table
+    weapon.key); its projectile his on-foot bullet with weapon.projectile_fields changed (weapon.projectile; since run 20261127-225138 the range:
+    see data/crew_options.json _projectile_fields). A stock rifle seat's stats give it its missile weapon the same way; the rifle crew's table
     aims, fires and reloads with be_prop_3 in the hands (the prop the crew's grudge raker and his rifle both hang on). Without a missile weapon the
     seat played the table's melee stand with both props docked on his back (run 20261115-102045). The copy is ours because src/tww3_mtb_ammo.lua writes
     its pool byte; his ammunition is a group of its own there (ammo_group below), not the riflemen's 11-seat pool.
@@ -475,11 +476,20 @@ def malakai_rows(t, stock, unit, stock_seat):
         raise SystemExit(f"malakai_at_rail: {rail['definition']} is not Malakai's body with his rifle on be_prop_3: the game changed")
     t["variants"].append(dict(one(stock["variants"], variant_name=rail["variant_like"]), variant_name=spec["rail_variant"], variant_filename=spec["rail_variant"]))
     files[f"variantmeshes{SEP}variantmeshdefinitions{SEP}{spec['rail_variant']}.variantmeshdefinition"] = text.encode("utf-8")
-    # his rifle: a copy of his on-foot weapon under our key, its stock projectile, on a stats row like the stock rifle seat's
+    # his rifle: a copy of his on-foot weapon under our key, on a stats row like the stock rifle seat's; its projectile his on-foot bullet, or a
+    # copy of it under gun["projectile"] with gun["projectile_fields"] changed (the lower deck's seats: data/crew_options.json _projectile_fields)
     gun = spec["weapon"]
     on_foot = one(stock["missile_weapons"], key=gun["from"])
     projectile = one(stock["projectiles"], key=on_foot["default_projectile"])
-    weapon_row = dict(on_foot, key=gun["key"], **gun.get("weapon_fields", {}))     # audio_type: the crew's fire animations carry no shot sound
+    weapon_fields = dict(gun.get("weapon_fields", {}))       # audio_type: the crew's fire animations carry no shot sound
+    if gun.get("projectile_fields"):
+        unknown = set(gun["projectile_fields"]) - set(projectile)
+        if unknown or not gun.get("projectile"):
+            raise SystemExit(f"malakai_at_rail.weapon: projectile_fields {sorted(unknown)} not in the projectiles table, or no projectile key")
+        projectile = dict(projectile, key=gun["projectile"], **gun["projectile_fields"])
+        t["projectiles"].append(projectile)
+        weapon_fields["default_projectile"] = projectile["key"]
+    weapon_row = dict(on_foot, key=gun["key"], **weapon_fields)
     t["missile_weapons"].append(weapon_row)
     t["battle_entity_stats"].append(dict(one(stock["battle_entity_stats"], key=gun["stats_like"]), key=gun["stats"], primary_missile_weapon=gun["key"]))
     ammo_group = {"options": {"rail": {"ammo": gun["ammo"], "rows": [ammo_row(weapon_row, projectile)], "cargo": bool(gun.get("cargo")),

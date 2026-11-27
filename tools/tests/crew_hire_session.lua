@@ -399,6 +399,28 @@ function I.incident(a)
   local ok, e = pcall(function() return cm:trigger_incident(FACTION, a.key, true) end)
   return {key = a.key, call = ok and tostring(e) or ('ERR ' .. flat(e)), heard = ST.incidents}
 end
+-- the game's PanelOpenedCampaign / PanelClosedCampaign 'events' and IncidentOccuredEvent as they come, with the game's real-time ms since the
+-- watch came on (S4.4, S4.5: does the game send PanelClosedCampaign 'events' when the mod hides the message under the panel?). a.on starts it,
+-- a.off ends it; either way the list so far
+function I.events_watch(a)
+  a = a or {}
+  if a.on then
+    ST.ev_seen, ST.ev_t0 = {}, os.clock()
+    for _, ev in ipairs({{'PanelOpenedCampaign', 'opened'}, {'PanelClosedCampaign', 'closed'}, {'IncidentOccuredEvent', 'incident'}}) do
+      core:remove_listener('tww3_mtb_ch_ev_' .. ev[2])
+      core:add_listener('tww3_mtb_ch_ev_' .. ev[2], ev[1], true, function(c)
+        local name = tostring(c and c.string)
+        if ev[2] ~= 'incident' and name ~= 'events' then return end
+        ST.ev_seen[#ST.ev_seen + 1] = ev[2] .. ' ' .. name .. ' at ' .. math.floor((os.clock() - (ST.ev_t0 or 0)) * 1000) .. ' ms'
+      end, true)
+    end
+  end
+  local seen = ST.ev_seen or {}
+  if a.off then
+    for _, n in ipairs({'opened', 'closed', 'incident'}) do core:remove_listener('tww3_mtb_ch_ev_' .. n) end
+  end
+  return {seen = seen}
+end
 function I.incident_read(a)
   if not (a and a.keep) then core:remove_listener('tww3_mtb_ch_incident') end
   return {heard = ST.incidents or {}, blocker = I.blocker(), look = look()}
@@ -454,7 +476,12 @@ local function vfind(u, name, depth)
   return nil
 end
 local function events_panel() local e = find_uicomponent(root_ui(), 'events'); return e or nil end
-local ANSWERS = {button_accept = true, choice_button = true}
+-- A LARGE incident (events > event_layouts > incident_large, made from ui/campaign ui/incident_large.twui.xml; the events layout shows it while
+-- IsLargeIncident and not IsRead) has neither: its footer holds button_ok (round, the tick icon, shown when Incident.ButtonText is empty) and
+-- text_button (square with the incident's button text, shown when it is not), each with ContextCommandLeftClick
+-- Component("756AD0ED-...").Close: the events panel's own Close, as the tick's. Run 20261127-225138: S4.8 and S4.3 found «no answer button
+-- visible» under layout incident_large.
+local ANSWERS = {button_accept = true, choice_button = true, button_ok = true, text_button = true}
 -- the events panel as the game holds it: shown, the layouts shown, every answer button with its path and its visibility
 function I.events_read()
   local e = events_panel()
@@ -484,6 +511,14 @@ function I.answer_one()
     if tick and vfr(tick) then b, how = tick, path_of(tick) end
   end
   if not b then b = vfind(e, 'button_accept'); how = b and path_of(b) or nil end
+  if not b then
+    -- the large incident's footer (incident_large > background > footer): button_ok or text_button, whichever the incident shows
+    local large = find_uicomponent(e, 'incident_large')
+    if large and vfr(large) then
+      b = vfind(large, 'button_ok') or vfind(large, 'text_button')
+      how = b and path_of(b) or nil
+    end
+  end
   if not b then return {up = true, clicked = false, why = 'no answer button visible', events = I.events_read()} end
   local okc, err = pcall(function() b:SimulateLClick() end)
   return {up = true, clicked = okc, how = how, state = (function() local ok, s = pcall(function() return b:CurrentState() end); return ok and s or nil end)(),

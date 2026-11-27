@@ -48,6 +48,25 @@ OUT = REPO / "build" / "crew" / "cycle"
 RESULTS = OUT / "results.jsonl"
 SAVES = rg.SAVES
 FIGHT_LIMIT = 150       # seconds of real time; the battle runs at speed 3
+# The watch of shot_frames (Session.battle): every 100 ms of battle time, each watched seat's count of the ammunition module (seat_shots) against
+# its count when the watch started; the first that moved slows the battle to a tenth and is kept in _G.mtb_shot_watch (seat, count, battle ms since the watch)
+SHOT_WATCH = """
+bm:remove_callback('mtb_shot_watch')
+local A = _G.tww3_mtb_ammo
+if not (A and A.seat_shots) then return 'no ammunition module' end
+local W = {seats = {}, k = 0}
+for s in string.gmatch('@SEATS@', '[^,]+') do W.seats[s] = A.seat_shots[s] or 0 end
+_G.mtb_shot_watch = W
+bm:repeat_callback(function()
+  if W.hit then return end
+  W.k = W.k + 1
+  for s, n in pairs(W.seats) do
+    local now = A.seat_shots[s] or 0
+    if now > n then W.hit, W.n, W.t = s, now, W.k * 100; bm:modify_battle_speed(0.1); return end
+  end
+end, 100, 'mtb_shot_watch')
+return 'watching @SEATS@'
+"""
 SCALE = 1.0             # --scale: every limit below is multiplied by it
 LIMIT_SCALE = 1.0
 IGPU = False
@@ -404,8 +423,36 @@ class Session:
         frames_on = spec.get("fire_frames_on")
         watch_group = group or frames_on
         group_at, group_shots, frames_done = None, None, False
+        # shot_frames: [{seat, frames, burst, gap}]: each seat's frames taken at ITS OWN counted shot (src/tww3_mtb_ammo.lua seat_shots), not at
+        # the crew's first fire: a battle callback every 100 ms of battle time slows the battle to a tenth the moment the seat's count moves
+        # (SHOT_WATCH), the driver sees it within half a second and shoots the seat's frames in a burst, then speed 3 and the next seat
+        pending = {f["seat"]: f for f in spec.get("shot_frames") or []}
+        result["shot_frames"] = {}
+        if pending:
+            self.log("shot watch", self.plain(SHOT_WATCH.replace("@SEATS@", ",".join(pending)), 8)["result"])
+        next_stats = 0
         while time.time() - started < limit:
-            time.sleep(5)
+            if pending:
+                # half-second polls of the watch between the 5 s stats
+                while time.time() < next_stats and pending:
+                    time.sleep(0.5)
+                    hit = str(self.plain("local W = _G.mtb_shot_watch; return W and W.hit and (W.hit .. ' ' .. W.n .. ' ' .. W.t) or '-'", 5)["result"])
+                    if hit != "-" and hit.split()[0] in pending:
+                        seat, n_shot = hit.split()[0], hit.split()[1]
+                        f = pending.pop(seat)
+                        self.log("shot of", seat, "count", n_shot, "battle ms", hit.split()[2])
+                        try:
+                            lines = self.seat_shots(f"{label}_firing", f["frames"], f.get("settle", 0.5), f.get("burst", 3), f.get("gap", 0.4))
+                        finally:
+                            left = ",".join(pending)
+                            self.plain(SHOT_WATCH.replace("@SEATS@", left) if left else "bm:remove_callback('mtb_shot_watch'); _G.mtb_shot_watch = nil; return 1", 8)
+                            self.lua("bm:modify_battle_speed(3); return 1", 8)
+                        result["shot_frames"][seat] = {"at_count": int(n_shot), "real_s": round(time.time() - started), "frames": lines}
+                if time.time() < next_stats:
+                    continue
+            else:
+                time.sleep(5)
+            next_stats = time.time() + 5
             r = self.lua("C.order(); return C.stats()", 8)
             stats.append(str(r["result"]))
             if spec.get("seat_report"):     # when each seat fired, poll by poll
@@ -452,6 +499,8 @@ class Session:
                     self.lua("bm:modify_battle_speed(3); return 1", 8)
                     result["fire_shots"] = [f"{label}_firing_{n}" for n in spec["fire_shots"]]
             done_at = group_at if group else fired_at
+            if spec.get("shot_frames") and not pending and not spec.get("fire_window"):
+                break
             # fire_window: a fixed time of fire after the crew's first (the rail probe: every seat gets the same chance), not until a group's shot
             if spec.get("fire_window"):
                 if fired_at and time.time() - fired_at > scaled(spec["fire_window"]):
@@ -460,6 +509,17 @@ class Session:
                 break
             if m and spec.get("stop_near") and int(m.group(1)) <= spec["stop_near"] and time.time() - started > scaled(60):
                 break
+        if pending:
+            self.plain("bm:remove_callback('mtb_shot_watch'); _G.mtb_shot_watch = nil; return 1", 8)
+            self.lua("bm:modify_battle_speed(0.1); return 1", 8)
+            try:
+                for seat, f in pending.items():
+                    self.log("no counted shot of", seat, "by the fight's end: its firing frames now")
+                    lines = self.seat_shots(f"{label}_firing", f["frames"], f.get("settle", 0.5), f.get("burst", 3), f.get("gap", 0.4))
+                    result["shot_frames"][seat] = {"at_count": None, "real_s": round(time.time() - started), "frames": lines,
+                                                   "note": "no counted shot of this seat by the fight's end: taken then, NOT at a shot"}
+            finally:
+                self.lua("bm:modify_battle_speed(3); return 1", 8)
         (self.dir / f"stats_{label}.txt").write_text("\n".join(stats), encoding="utf-8")
         self.log("end", stats[-1] if stats else "-")
         result["sim_rate"] = self.sim_rate(sim_start, started)      # battle seconds per real second; 3 is the speed asked for
@@ -715,10 +775,12 @@ class Session:
             raise RuntimeError(text)
         return text
 
-    def seat_shots(self, prefix, names, settle):
+    def seat_shots(self, prefix, names, settle, burst=1, gap=0.4):
         """The close frames of seats (data/crew_cycle.json «seat_frames»): each frame shot from every candidate position, placed by C.seat_camera
         from the men's own positions in the battle's memory (outward = away from the seat across the deck). Pictures <prefix>_<frame>__<candidate>.png;
-        tools/tests/crew_hire_session.py's analysis keeps the first candidate the rigging does not block. -> {frame: [camera lines]}"""
+        tools/tests/crew_hire_session.py's analysis keeps the first candidate the rigging does not block. burst: that many pictures per candidate,
+        gap seconds apart (the firing frames at a seat's own shot: one of them catches the raised rifle and the flash), the extra ones
+        <prefix>_<frame>__<candidate>_burst<k>.png. -> {frame: [camera lines]}"""
         out = {}
         frames = SPEC.get("seat_frames") or {}
         for name in names:
@@ -743,6 +805,9 @@ class Session:
                 if r.get("ok") and text.startswith("seat "):
                     time.sleep(settle)
                     self.shot(f'{prefix}_{name}__{cand["c"]}')
+                    for k in range(2, burst + 1):
+                        time.sleep(gap)
+                        self.shot(f'{prefix}_{name}__{cand["c"]}_burst{k}')
             out[name] = lines
         # the camera lines beside the pictures: the analysis names a candidate the geometry refused «misplaced»
         if self.dir:

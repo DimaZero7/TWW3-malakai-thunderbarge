@@ -52,6 +52,8 @@ BREAKS = {
     "swap_models": [],
     # not the module's text: his rail rows lose their weapon in the pack's tables (tools/seat_models.py fire_problems must catch it)
     "no_rail_weapon": [],
+    # not the module's text: his rail bullet back to his on-foot range 180 (tools/seat_models.py fire_problems must catch it)
+    "rail_range": [],
     "old_turn": [("            if new_panel() then\n                -- the model's own turn start", "            if false then\n                -- the model's own turn start"),
                  ("    if profile() ~= 'player' or new_panel() then return end      -- the new panel: the model's turn start", "    if profile() ~= 'player' then return end      --"),
                  ("    if new_panel() then return end      -- the new panel's model takes the upkeep", "    if false then return end      -- BROKEN, was: the new panel's model takes the upkeep")],
@@ -104,13 +106,15 @@ def main(argv=None):
     X, skipped = expectations(tree)
     # the model each of the pack's seat rows shows: Malakai's seats are checked by it, not by the rows' names
     layouts = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")) | json.loads((REPO / "data" / "weapon_layouts.json").read_text(encoding="utf-8"))
-    tables = seat_models.pack_tables(files, layouts, ("battle_personalities", "variants", "battle_entity_stats", "missile_weapons"))
+    tables = seat_models.pack_tables(files, layouts, ("battle_personalities", "variants", "battle_entity_stats", "missile_weapons", "projectiles"))
     rail = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]
     rail_rows = [f"mtb_bp_malakai_rail_{side}" for side in rail["seats"]]
     if args.broken == "swap_models":
         seat_models.swap_malakai_variants(tables, rail_rows, rail["helm_crew"])
     if args.broken == "no_rail_weapon":
         seat_models.break_rail_weapon(tables, rail_rows)
+    if args.broken == "rail_range":
+        seat_models.break_rail_range(tables, rail["weapon"]["key"])
     models = seat_models.seat_models(files, tables)
     X["models"] = {key: {k: m[k] for k in ("variant", "known", "malakai", "wheel", "rifle")} for key, m in models.items() if m}
     # he shoots at the rail, the helm's crew does not: the rows the replay below writes to his seats and the helm

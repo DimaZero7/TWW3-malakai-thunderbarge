@@ -185,6 +185,11 @@ def malakai_problems(models, mk):
 FIRE_TABLES = {"hu3_dlc25_zeppelin01_crew_rifle"}
 FIRE_ANIMS = ("zeppelin_crew_rifle_aim_fire_stand", "zeppelin_crew_rifle_reload", "zeppelin_crew_fire_level")
 HAND_PROP = "be_prop_0"
+# The longest range of a DIRECT-fire gun (trajectory_sight «low») proven on the lower deck's rifle seats: the thunderers' rifle, 145, held in the
+# hands and fired (docs/research/weapon-variants-test.md); the stock Grudge Raker 100. Run 20261127-225138-crew_hire: his on-foot 180 on the lower
+# deck stood every man in the table's non-shooting pose, the rifle docked (data/crew_options.json malakai_at_rail.weapon._projectile_fields).
+# The candidate the next launch checks (tools/tests/crew_hire_session.py PROBE): a range above this fails here, a break restores 180 (rail_range).
+RAIL_DIRECT_RANGE = 145
 
 
 def fire_problems(tables, mk, models, weapon_key=None):
@@ -195,6 +200,7 @@ def fire_problems(tables, mk, models, weapon_key=None):
     def keyed(table, key):
         return {r[key]: r for r in tables.get(table, [])}
     pers, stats, weapons = keyed("battle_personalities", "key"), keyed("battle_entity_stats", "key"), keyed("missile_weapons", "key")
+    projectiles = keyed("projectiles", "key")
     out = []
     for side, key in mk["rows"].items():
         row = pers.get(key)
@@ -206,6 +212,15 @@ def fire_problems(tables, mk, models, weapon_key=None):
         if not weapon or not weapon.get("default_projectile") or (weapon_key and weapon["key"] != weapon_key):
             out.append(f"{key} ({side} rail): no rifle of his own to fire: stats {row.get('battle_entity_stats')} -> weapon "
                        f"{stat and stat.get('primary_missile_weapon')} (want {weapon_key or 'a weapon row of ours'} with a projectile)")
+        elif "projectiles" in tables:
+            # his bullet: a row of ours (the pack's tables), a direct-fire range the lower deck's seats are proven to fire at (RAIL_DIRECT_RANGE)
+            p = projectiles.get(weapon["default_projectile"])
+            if not p:
+                out.append(f"{key} ({side} rail): the projectile {weapon['default_projectile']} is not a row of ours (his on-foot bullet reaches 180: "
+                           f"the lower deck's seats do not fire it)")
+            elif p.get("trajectory_sight") == "low" and p.get("effective_range", 0) > RAIL_DIRECT_RANGE:
+                out.append(f"{key} ({side} rail): his bullet {p['key']} reaches {p['effective_range']}, a direct-fire range above the "
+                           f"{RAIL_DIRECT_RANGE} proven on the lower deck's rifle seats (run 20261127-225138: at 180 the rifle stayed docked)")
         if row.get("man_animations_table") not in FIRE_TABLES:
             out.append(f"{key} ({side} rail): animation table {row.get('man_animations_table')} is not one that fires with the rifle in the hands {sorted(FIRE_TABLES)}")
         m = models.get(key)
@@ -224,6 +239,16 @@ def break_rail_weapon(tables, rail_rows):
         if r["key"] in rail_rows:
             r["battle_entity_stats"] = None
     print(f"BROKEN on purpose: {rail_rows} without a weapon")
+
+
+def break_rail_range(tables, weapon_key):
+    """A deliberate break for the checks: his rail bullet back to his on-foot range 180 (the projectile row of ours, every name kept)."""
+    weapon = next((r for r in tables.get("missile_weapons", []) if r["key"] == weapon_key), None)
+    p = weapon and next((r for r in tables.get("projectiles", []) if r["key"] == weapon["default_projectile"]), None)
+    if not p:
+        raise SystemExit(f"--break rail_range: no projectile row of ours behind {weapon_key}")
+    p["effective_range"] = 180
+    print(f"BROKEN on purpose: {p['key']} effective_range 180")
 
 
 def short(x):

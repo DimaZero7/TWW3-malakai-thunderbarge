@@ -27,10 +27,11 @@ his first shot); B.2 is the dilemma only, the plain message is S4.4 (the panel o
 message hidden); stage 4 S4.1-S4.3, S4.6, S4.8 (simulated) and the bindings' canary (docs/design/port-to-game.md 9.3). More breaks:
 no_rail_weapon (battle: H from memory), tab_back (tab: the stock horde tab comes back). --human-flag-ours: launch with the neighbour's
 state/HUMAN_PLAYING present (tools/shared_game.py).
-Since run 20261127-215653 (his man carried his rifle, 0 shots; the crossbows beside him 38): the rail probe (PROBE, --option rail_probe=0 off) puts
-rows that each change one thing toward his row on seats of the hired kind in the same battle and names the cause from every armed seat's own
-shots («H (probe)»); his frames from the deck and from outside are placed in the seat's frame at that moment, a man on the line refuses a camera
-(«occluded»), a frame without detail is «empty».
+Since run 20261127-215653 (his man carried his rifle, 0 shots; the crossbows beside him 38): the rail probe (PROBE, --option rail_probe=0 off).
+Since run 20261127-225138 (every man with his rifle on the lower deck stood with it docked): his seat carries the shipped candidate (his bullet at
+145), the probe the alternative (his own row at 160, ap_crew_left_3) and the diagnostic (his on-foot rifle at 180 on a crossbowman,
+ap_crew_left_2), each seat's firing frames at ITS OWN counted shot in a burst; a frame without detail (fog) is «empty»; a large incident is
+answered by its footer's button_ok / text_button; the fake fires the game's events-panel events.
 """
 import argparse
 import json
@@ -95,17 +96,24 @@ def ch_lib():
 
 # ---------------------------------------------------------------- the session's pack and config ----------------------------------------------------------------
 
-# rail_probe (on by default for this session, --option rail_probe=0 off; run 20261127-215653: his row carries his rifle and never fired while the
-# crossbows beside him did): ONE battle names the cause. Seats of the hired kind get rows that each change one thing toward his row
-# (tools/seat_models.py PROBE_TAGS: h the hero flag, b his body, g his rifle, bg body and rifle without the flag, bgh his own row there), in a
-# table file of the SESSION pack only; the ammunition module counts every armed seat's shots (src/tww3_mtb_ammo.lua seat_shots). The controls:
-# his own seat (bgh by construction: tools/crew_options.py malakai_rows) and plain crossbows on both sides (right_0, right_2, left_0, left_1).
-PROBE = {"ap_crew_right_3": "bg", "ap_crew_left_2": "bg", "ap_crew_left_3": "bgh", "ap_crew_right_upper_0": "g", "ap_crew_left_upper_0": "g",
-         "ap_crew_right_upper_1": "b", "ap_crew_left_upper_1": "h"}
+# rail_probe (on by default for this session, --option rail_probe=0 off). Run 20261127-225138: every man with his rifle on the LOWER deck stood with
+# it docked (his seat and three probe seats), his rifle on a crossbowman and his body with a crossbow both aimed on the UPPER deck. The shipped
+# candidate (data/crew_options.json malakai_at_rail.weapon.projectile_fields: his bullet at 145, the longest direct-fire range proven on the lower
+# deck) is on HIS seat; the probe puts on the same lower deck, other side: «r160» his own row (his body, the hero flag) with his bullet at 160, and
+# «r180» the hired kind's crossbowman with his on-foot rifle unchanged (180): his rifle on the lower deck without his body. Rows, weapons, stats
+# and the 160 bullet are in table files of the SESSION pack only; the ammunition module of the session pack counts both weapons in his group.
+PROBE = {"ap_crew_left_3": "r160", "ap_crew_left_2": "r180"}
+PROBE_RANGE = {"r160": 160, "r180": None}       # None: his on-foot bullet itself
 PROBE_CONTROLS = ["ap_crew_right_0", "ap_crew_right_2", "ap_crew_left_0", "ap_crew_left_1"]
 PROBE_FILE = f"db{SEP}battle_personalities_tables{SEP}!tww3_mtb_rail_probe"
-# his group's start in the probe battle: six men share it, none may run dry inside the fight (his own 90 is checked by the default session)
-PROBE_AMMO = 1500
+PROBE_TABLES = ("projectiles", "missile_weapons", "battle_entity_stats")
+AMMO_LUA = f"script{SEP}battle{SEP}mod{SEP}tww3_mtb_ammo.lua"
+# his group's start in the probe battle: three men share it, none may run dry inside the fight (his own 90 is checked by the default session)
+PROBE_AMMO = 600
+# the frames of each seat at its own shot (tools/crew_cycle.py Session.battle shot_frames): his three, the candidate's three, the diagnostic's one
+SHOT_FRAMES = {"ap_crew_right_1": ["mal_right", "mal_right_from_right", "mal_right_from_deck"],
+               "ap_crew_left_3": ["probe_a", "probe_a_from_left", "probe_a_from_deck"],
+               "ap_crew_left_2": ["probe_b_from_left"]}
 
 
 def probe_option(items):
@@ -122,13 +130,46 @@ def probe_option(items):
     return on, rest
 
 
-def probe_rows(files):
-    """The probe's battle_personalities rows from the session pack's own rows (py -3.10 safe: tools/seat_models.py)."""
+def probe_tables(files):
+    """The probe's rows (py -3.10 safe): {table: rows} for the session pack's own table files, from the pack's rows (his rail row, weapon, stats,
+    bullet; the hired kind's rows on the r180 seat), and the layouts. Keys: tools/seat_models.py probe_key(tag, row)."""
     import seat_models
-    layouts = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8"))
-    tables = seat_models.pack_tables(files, layouts, ("battle_personalities",))
+    layouts = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")) | json.loads((REPO / "data" / "weapon_layouts.json").read_text(encoding="utf-8"))
+    t = seat_models.pack_tables(files, layouts, ("battle_personalities",) + PROBE_TABLES)
     spec = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]
-    return seat_models.rail_probe_rows(tables.get("battle_personalities", []), PLAN["hire"][1], spec), layouts["battle_personalities"]
+    gun = spec["weapon"]
+    keyed = lambda table: {r["key"]: r for r in t.get(table, [])}
+    weapon, stats = keyed("missile_weapons")[gun["key"]], keyed("battle_entity_stats")[gun["stats"]]
+    on_foot = "wh3_dlc25_dwf_malakai_rifle_bullet"
+    out = {table: [] for table in ("battle_personalities",) + PROBE_TABLES}
+    for tag, rng in PROBE_RANGE.items():
+        w, st = f"{gun['key']}_{tag}", f"{gun['stats']}_{tag}"
+        if rng is None:
+            bullet = on_foot
+        else:
+            bullet = f"{gun['projectile']}_{tag}"
+            out["projectiles"].append(dict(keyed("projectiles")[gun["projectile"]], key=bullet, effective_range=rng))
+        out["missile_weapons"].append(dict(weapon, key=w, default_projectile=bullet))
+        out["battle_entity_stats"].append(dict(stats, key=st, primary_missile_weapon=w))
+    pers = t.get("battle_personalities", [])
+    rail = next(r for r in pers if r["key"] == "mtb_bp_malakai_rail_left")
+    out["battle_personalities"].append(dict(rail, key=seat_models.probe_key("r160", rail["key"]), battle_entity_stats=f"{gun['stats']}_r160"))
+    kind = PLAN["hire"][1]
+    seat = next(s_ for s_, tag in PROBE.items() if tag == "r180")
+    for r in pers:
+        if r["key"].startswith(f"mtb_bp_{kind}_crew_{seat.removeprefix('ap_crew_')}"):
+            out["battle_personalities"].append(dict(r, key=seat_models.probe_key("r180", r["key"]), battle_entity_stats=f"{gun['stats']}_r180"))
+    return out, layouts
+
+
+def probe_ammo(text):
+    """The session pack's ammunition module: his group counts the probe's two weapons too (each its own bullet, one object a shot)."""
+    gun = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]["weapon"]
+    m = re.search(r'(\["malakai"\] = \{\["options"\] = \{\["rail"\] = \{[^{]*\["rows"\] = \{\{\["key"\] = "' + gun["key"] + r'", \["per_shot"\] = 1, \["secondary"\] = (true|false)\})', text)
+    if not m:
+        raise SystemExit("rail_probe: his group's rows not found in the packed tww3_mtb_ammo.lua")
+    extra = "".join(f', {{["key"] = "{gun["key"]}_{tag}", ["per_shot"] = 1, ["secondary"] = {m.group(2)}}}' for tag in PROBE_RANGE)
+    return text[:m.end()] + extra + text[m.end():]
 
 
 def build_pack(probe=True):
@@ -140,11 +181,15 @@ def build_pack(probe=True):
     files, deps, manifest, replaced = ss.session_files()
     probe_count = 0
     if probe:
-        rows, layout = probe_rows(files)
-        if not rows:
-            raise SystemExit(f"rail_probe: no seat rows of {PLAN['hire'][1]} in the pack")
-        files[PROBE_FILE] = dbtable.encode(rows, [tuple(f) for f in layout["fields"]], layout["version"], "battle_personalities")
-        probe_count = len(rows)
+        tables, layouts = probe_tables(files)
+        if len(tables["battle_personalities"]) < 2:
+            raise SystemExit(f"rail_probe: no seat rows of {PLAN['hire'][1]} on the r180 seat in the pack")
+        for table, rows in tables.items():
+            name = PROBE_FILE if table == "battle_personalities" else f"db{SEP}{table}_tables{SEP}!tww3_mtb_rail_probe"
+            lay = layouts[table]
+            files[name] = dbtable.encode(rows, [tuple(f) for f in lay["fields"]], lay["version"], table)
+        files[AMMO_LUA] = probe_ammo(files[AMMO_LUA].decode("utf-8")).encode("utf-8")
+        probe_count = len(tables["battle_personalities"])
     packed = files[CREW].decode("utf-8")
     src = (REPO / "src" / "tww3_mtb_crew.lua").read_text(encoding="utf-8")
     head, _, tail = src.partition("local CONFIG = {} --@CONFIG@")
@@ -703,14 +748,19 @@ class CrewHireSession(ss.ShipSession):
         hb = hud.get("box") or {}
         crop = {"x": hb["x"] - 420, "y": hb["y"] - 260, "w": (hb.get("w") or 60) + 520, "h": (hb.get("h") or 60) + 320, "units": "game"} if hb.get("x") is not None else None
         self.shoot_crops("s4_event_hud", {"hud": crop})
+        self.cz("log_mark")
+        self.cz("events_watch", {"on": True})
         hc = self.cz("hud_click", {"direct": True})
         opened = bool(hc.get("after_simulated") or hc.get("after_direct"))
         self.sleep(0.6)
         m1 = self.cz("message_read")
+        hide_events = self.cz("events_watch", {})
         self.shoot("s4_event_under")
         cr = self.cz("cross")
         self.sleep(0.6)
         m2 = self.cz("message_read")
+        all_events = self.cz("events_watch", {"off": True})
+        ui_lines = (self.cz("log_since", {"has": "[ship ui]"}).get("lines")) or []
         self.shoot("s4_event_back")
         clicks, w = self.answer_events()
         tip_text = (hud.get("tooltip") or {}).get("text") or ""
@@ -723,7 +773,9 @@ class CrewHireSession(ss.ShipSession):
         measured = (f"{source}; before: events {m0.get('events')}, layouts {m0.get('layouts')}, blocker {(m0.get('blocker') or {}).get('adapter')}; HUD button "
                     f"{hud.get('state')}, tooltip «{tip_text}»; opened by the HUD's click {hc.get('after_simulated')}, by its handler {hc.get('after_direct')}; "
                     f"while open: panel {m1.get('is_open')}, events {e1}; after the cross: panel {m2.get('is_open')}, events {e2}, layouts {m2.get('layouts')}; "
-                    f"answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}")
+                    f"answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}; the game's events-panel events while the panel hid "
+                    f"the message (PanelClosedCampaign 'events' after the hide: {self.closed_after_hide(hide_events)}) {hide_events.get('seen')}, through the "
+                    f"cross {all_events.get('seen')}; the mod's [ship ui] lines {ui_lines[:8]}")
         if up:
             verdict = f"FAILED: the session could not dismiss the message ({'; '.join(up)})"
             status = "failed"
@@ -735,7 +787,14 @@ class CrewHireSession(ss.ShipSession):
             verdict = "ok" if hud.get("state") != "inactive" and hidden and back else "differs"
             status = verdict
         self.row("S4.4", expected, measured, verdict, "s4_event_hud_hud.png, s4_event_under.png, s4_event_back.png")
-        return status, f"S4.4 {verdict}: {measured}", {"hud": hud, "click": hc, "open": m1, "cross": cr, "after_cross": m2, "answered": clicks, "after": w}
+        return status, f"S4.4 {verdict}: {measured}", {"hud": hud, "click": hc, "open": m1, "cross": cr, "after_cross": m2, "answered": clicks, "after": w,
+                                                         "events_seen": all_events, "ship_ui": ui_lines}
+
+    @staticmethod
+    def closed_after_hide(watch):
+        """From an events_watch read: «yes (at N ms)» when the game sent PanelClosedCampaign 'events' while the message was hidden under the panel."""
+        hits = [e for e in (watch or {}).get("seen") or [] if str(e).startswith("closed")]
+        return f"yes ({', '.join(hits)})" if hits else "no"
 
     # -- S4.5 (was B.3) ONE incident by script while the panel and the picker are open in the player's turn: the panel STAYS open (since 27.11.2026
     # an incident no longer closes it), the game's message is hidden under it within 0.5 s (read by the game's timer 500 ms after the game heard the
@@ -755,6 +814,7 @@ class CrewHireSession(ss.ShipSession):
             self.row("S4.5", expected, str(e), "precondition failed", "")
             return "failed", str(e), {}
         self.cz("log_mark")
+        self.cz("events_watch", {"on": True})
         key, tried = None, []
         for k in self.c["incidents"]:
             r = self.cz("incident_open", {"key": k}, 30)
@@ -777,6 +837,8 @@ class CrewHireSession(ss.ShipSession):
         self.shoot("s4_event_later")
         late, now = lr.get("late") or {}, lr.get("now") or {}
         logs = (self.cz("log_since", {"has": "[ship screen]"}).get("lines")) or []
+        ui_lines = (self.cz("log_since", {"has": "[ship ui]"}).get("lines")) or []
+        hide_events = self.cz("events_watch", {})
         cr = self.cz("cross")
         self.sleep(0.6)
         m2 = self.cz("message_read")
@@ -792,7 +854,10 @@ class CrewHireSession(ss.ShipSession):
         measured = (f"before: open {before.get('is_open')}, pickers {before.get('pickers')} (precondition: answered {pre['answered']}); ONE incident {key} (tried {tried}); "
                     f"0.5 s after the game heard it: panel {late.get('is_open')}, events {le}; 1 s after: panel {now.get('is_open')}, events {ne}, pickers "
                     f"{(now.get('look') or {}).get('pickers')}; the log {[l for l in logs if 'incident' in l or 'message' in l or '] closed' in l][:4]}; after the cross: "
-                    f"panel {m2.get('is_open')}, events {e2}; answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}")
+                    f"panel {m2.get('is_open')}, events {e2}; answered {clicks}; windows after {up or 'none'}, blocker after {w.get('blocker')}; the game's "
+                    f"events-panel events from the incident to the cross {hide_events.get('seen')} (PanelClosedCampaign 'events' while the message was hidden: "
+                    f"{self.closed_after_hide(hide_events)}); the mod's [ship ui] lines {ui_lines[:8]}")
+        self.cz("events_watch", {"off": True})
         if up:
             verdict, status = f"FAILED: the session could not dismiss the message ({'; '.join(up)})", "failed"
         elif stale:
@@ -803,7 +868,7 @@ class CrewHireSession(ss.ShipSession):
             verdict = "ok" if hidden and back else "differs"
             status = verdict
         self.row("S4.5", expected, measured, verdict, "s4_event_later.png, s4_event_later_back.png")
-        return status, measured, {"tried": tried, "late": lr, "log": logs, "after_cross": m2, "after": w}
+        return status, measured, {"tried": tried, "late": lr, "log": logs, "after_cross": m2, "after": w, "events_seen": hide_events, "ship_ui": ui_lines}
 
     # -- S4.6 ONE dilemma by script (both choices change nothing) while the panel and the picker are open: the panel closes, the HUD button inactive
     # with the dilemma's reason; answered by its visible choice
@@ -881,7 +946,7 @@ class CrewHireSession(ss.ShipSession):
     def tab_row(self, item, label, reads, picture):
         on_screen = [w for w, r in reads if (r.get("units_panel") or {}).get("from_root")]
         bad = [w for w, r in reads if not self.tab_ok(r)]
-        text = "; ".join(f"{w}: tab {r.get('tab')} {r.get('tab_state')}, army {r.get('army_state')}, slots on screen {r.get('slots_on_screen')}, bindings "
+        text = "; ".join(f"{w}: tab_horde_buildings {r.get('tab')} {r.get('tab_state')}, tab_army {r.get('army')} {r.get('army_state')}, slots on screen {r.get('slots_on_screen')}, bindings "
                          f"{r.get('bindings')}, units panel {r.get('units_panel')}, the mod's watch {r.get('mod_says')}" for w, r in reads)
         if not on_screen:
             verdict = "not measured: the units panel was never on the screen (Malakai's selection did not show it)"
@@ -925,8 +990,9 @@ class CrewHireSession(ss.ShipSession):
         r1["army_clicks_logged"] = sum(1 for l in lines if "army tab selected" in l)
         pre = "selected" in str(r0.get("tab_state")) and r0.get("slots_on_screen")
         army = "selected" in str(r1.get("army_state"))
-        text = (f"with the watch off: tab {r0.get('tab')} {r0.get('tab_state')}, slots on screen {r0.get('slots_on_screen')}; the watch on, 0.8 s later: tab "
-                f"{r1.get('tab')} {r1.get('tab_state')}, army {r1.get('army_state')}, slots on screen {r1.get('slots_on_screen')}, bindings {r1.get('bindings')}, the mod "
+        text = (f"with the watch off: tab_horde_buildings {r0.get('tab')} {r0.get('tab_state')}, tab_army {r0.get('army')} {r0.get('army_state')}, slots on screen "
+                f"{r0.get('slots_on_screen')}; the watch on, 0.8 s later: tab_horde_buildings {r1.get('tab')} {r1.get('tab_state')}, tab_army {r1.get('army')} "
+                f"{r1.get('army_state')}, slots on screen {r1.get('slots_on_screen')}, bindings {r1.get('bindings')}, the mod "
                 f"{r1.get('mod_says')}; the mod's log in the 1.8 s after the watch came on: {r1['army_clicks_logged']} army-tab clicks, {r1['log']}")
         if not pre:
             verdict = "not measured: the stock tab did not open by its click with the watch off (precondition)"
@@ -1080,7 +1146,7 @@ class CrewHireSession(ss.ShipSession):
             left, start, shots = (int(x) for x in m.groups())
             want = gun.get("ammo")
             if probe and got.get("ammo_set"):
-                want = (self.c.get("probe") or {}).get("ammo")     # the probe battle: his group's start raised for its six men (PROBE_AMMO)
+                want = (self.c.get("probe") or {}).get("ammo")     # the probe battle: his group's start raised for its three men (PROBE_AMMO)
             rifles = f"riflemen {rm.group(1)}/{rm.group(2)} shots {rm.group(3)} (the panel's {panel})" if rm else "no riflemen's part"
             r_ok = bool(rm) and (panel is None or int(rm.group(2)) == panel)
             seat_shots = parse_seat_report(got.get("seat_report"))
@@ -1090,58 +1156,61 @@ class CrewHireSession(ss.ShipSession):
             ammo_ok = start == want and shots > 0 and r_ok
             ammo_verdict = "ok" if ammo_ok else ("differs: he did not fire" if shots == 0 else "differs")
             ammo_text = (f"malakai rail {left}/{start}{own} shots {shots} (want start {want}, shots > 0; the fight waited for his first shot: "
-                         f"{got.get('group_fired_after')} s, the fire frames at {got.get('fire_frames_at')}); {rifles}")
+                         f"{got.get('group_fired_after')} s, his firing frames at his counted shot {((got.get('shot_frames') or {}).get(seat) or {}).get('at_count')}); {rifles}")
         mem_text = "; ".join(f"{'ok' if ok else 'FAIL'} {what} (saw {saw})" for what, ok, saw in facts) if w else "no men read"
         self.row("H (memory)", f"his seat's man carries {gun.get('key')} (battle memory, C.men w=), nobody else, the helm none",
                  mem_text + (" [fake: from the seat plan and the pack's tables]" if self.fake else ""), "ok" if memory_ok else "FAILED", "men_crew_hire.txt")
         self.row("H (fire)", f"the ammunition report's own part «malakai rail <left>/<start> shots N»: start {gun.get('ammo')}, N > 0; the riflemen's part "
                  "starts at the panel's number and holds none of his shots", ammo_text, ammo_verdict, "stats_crew_hire.txt")
-        frames = ", ".join(f"crew_hire_{n}.png, crew_hire_firing_{n}.png" for n in ("mal_right_from_right", "mal_right_from_deck", "mal_right", "mal_right_face"))
-        self.row("H (look)", "at deployment and while firing: the rifle in his hands, no second rifle on his back, the axe on his belt/back (be_prop_1), "
-                 "his body at the neighbours' depth (not 0.5–1 m forward)", "pictures only (judged by eye)" if not self.fake else "not measured (fake)",
+        frames = ", ".join(f"crew_hire_{n}.png, crew_hire_firing_{n}.png (+ __<camera>_burst2, _burst3)" for n in ("mal_right_from_right", "mal_right_from_deck", "mal_right"))
+        self.row("H (look)", "at deployment and at his own shot: the rifle in his hands over the rail, aimed outward, the flash or the raised rifle in one of "
+                 "the burst; not the table's non-shooting pose (the rifle docked, empty fists on the rail: run 20261127-225138); his body at the "
+                 "neighbours' depth", "pictures only (judged by eye)" if not self.fake else "not measured (fake)",
                  "see pictures" if not self.fake else "not measured", frames)
         status = "failed" if not memory_ok else ("ok" if ammo_verdict in ("ok", "not measured" if self.fake else "ok") else "differs")
         return status, f"H: memory {mem_text}; fire {ammo_verdict}: {ammo_text}"
 
     def probe_rows_check(self, men, got):
-        """The rail probe (PROBE): memory, every probe seat's man as its tag wants him (row, body, weapon); fire, the cause named from every armed
-        seat's own shots (probe_verdict). -> (status: failed | ok | None without the probe, text)."""
+        """The rail probe (PROBE): memory, each probe seat's man as its tag wants him (r160: his body and the 160 weapon; r180: the hired kind's body
+        and his on-foot rifle); the counted shots of his seat (145, the shipped candidate), of the two and of the controls. The LOOK (the rifle in the
+        hands or docked) is the pictures' (H (look)). -> (status: failed | ok | None without the probe, text)."""
         pr = self.c.get("probe")
         if not pr:
             return None, ""
         mk, side = self.c["malakai"], self.c["plan"]["side"]
         seat = mk["seats"][side]
+        gun = (mk.get("weapon") or {}).get("key")
         rows = getattr(self, "probe_rows", None) or {}
         lines = {}
         for line in str(men).splitlines():
             m = re.match(r"^\d+ (\S+) (\S+) var=(\S+) anim=\S+ w=(\S+)", line)
             if m and m.group(1) not in lines:
                 lines[m.group(1)] = (m.group(2), m.group(3), m.group(4))
-        gun = (mk.get("weapon") or {}).get("key")
         facts = []
         for s_, tag in pr["seats"].items():
-            want_row = rows.get(s_)
             got_ = lines.get(s_)
-            body, rifle = "b" in tag, "g" in tag
-            ok = bool(want_row and got_ and got_[0] == want_row and (got_[1] == mk["rail_variant"]) == body and (got_[2] == gun) == rifle)
+            body = tag == "r160"
+            ok = bool(rows.get(s_) and got_ and got_[0] == rows[s_] and (got_[1] == mk["rail_variant"]) == body and got_[2] == f"{gun}_{tag}")
             facts.append(f"{'ok' if ok else 'FAIL'} {s_} {tag}: {got_}")
         mem_ok = all(f.startswith("ok") for f in facts)
         note = f" ({self.probe_note})" if getattr(self, "probe_note", None) else ""
-        self.row("H (probe memory)", "each probe seat's man (C.men): the probe row, his body only where the tag says b, his rifle only where it says g "
-                 f"(h the hero flag, not read from memory); tags {pr['seats']}", "; ".join(facts) + note + (" [fake: from the seat plan]" if self.fake else ""),
-                 "ok" if mem_ok else "FAILED", "men_crew_hire.txt")
+        self.row("H (probe memory)", f"each probe seat's man (C.men): r160 his body with {gun}_r160, r180 the hired kind's body with {gun}_r180; seats {pr['seats']}",
+                 "; ".join(facts) + note + (" [fake: from the seat plan]" if self.fake else ""), "ok" if mem_ok else "FAILED", "men_crew_hire.txt")
         if self.fake:
-            self.row("H (probe)", "the cause of his silence named from every armed seat's own shots", "not measured (fake: no battle)", "not measured", "stats_crew_hire.txt")
+            self.row("H (probe)", "the counted shots of his seat (145), r160 (his body), r180 (his on-foot rifle on a crossbowman), the controls",
+                     "not measured (fake: no battle)", "not measured", "stats_crew_hire.txt")
             return ("ok" if mem_ok else "failed"), f"probe memory {'ok' if mem_ok else 'FAILED'}"
         shots = parse_seat_report(got.get("seat_report"))
-        tags = dict(pr["seats"], **{seat: "bgh"})
-        cause, text = probe_verdict(shots, tags, pr["controls"], seat)
-        self.probe_cause = cause
-        self.row("H (probe)", "one battle names the cause: tags h (hero flag), b (his body), g (his rifle), bg (body and rifle, no flag), bgh (his row: "
-                 f"his seat {seat} and {[k for k, v in pr['seats'].items() if v == 'bgh']}); a seat counts where a control crossbow of its side fired "
-                 f"({pr['controls']})", f"{text}; the seat report «{str(got.get('seat_report'))[:600]}»",
-                 f"cause: {PROBE_CAUSES[cause]}" if cause else text.split(";")[0], "stats_crew_hire.txt")
-        return ("ok" if mem_ok else "failed"), f"probe memory {'ok' if mem_ok else 'FAILED'}; probe: {PROBE_CAUSES.get(cause, text)}"
+
+        def n(s_):
+            return (shots.get(s_) or (None, None))[1]
+        text = (f"his seat {seat} (his bullet 145) {n(seat)}; " + "; ".join(f"{s_} {tag} {n(s_)}" for s_, tag in pr["seats"].items())
+                + "; controls " + ", ".join(f"{c}={n(c)}" for c in pr["controls"]))
+        frames = got.get("shot_frames") or {}
+        at = "; ".join(f"{s_}: frames at its counted shot {v.get('at_count')}" + (f" ({v['note']})" if v.get("note") else "") for s_, v in frames.items())
+        self.row("H (probe)", "the counted shots of each seat in one battle (the look is the pictures': H (look)); the firing frames of each seat at its own shot",
+                 f"{text}; {at or 'no shot frames'}; the seat report «{str(got.get('seat_report'))[:600]}»", "see pictures", "stats_crew_hire.txt")
+        return ("ok" if mem_ok else "failed"), f"probe memory {'ok' if mem_ok else 'FAILED'}; shots {text}"
 
     def fake_men(self):
         """The fake has no battle: the men a battle would read, from the crew module's seat plan and the pack's rows (their variants)."""
@@ -1155,8 +1224,8 @@ class CrewHireSession(ss.ShipSession):
 
     # -- ONE battle by tools/crew_cycle.py: the men read from memory, every seat against the old module's choice, Malakai's two seats by the hook
     def probe_on(self):
-        """The rail probe's rows on their seats for this battle (PROBE): each from the row the plan has there now (the hired kind at its boost level).
-        -> {seat: row} written, or {} (no probe, or a seat not of the hired kind: named in self.probe_note)."""
+        """The rail probe's rows on their seats for this battle (PROBE): r160 his own row with the 160 weapon; r180 from the row the plan has there now
+        (the hired kind at its boost level) with his on-foot rifle. -> {seat: row} written, or {} (no probe; a seat not as wanted named in self.probe_note)."""
         pr = self.c.get("probe")
         self.probe_rows, self.probe_note = {}, None
         if not pr:
@@ -1166,6 +1235,9 @@ class CrewHireSession(ss.ShipSession):
         kind = self.c["plan"]["hire"][1]
         rows, bad = {}, []
         for seat, tag in pr["seats"].items():
+            if tag == "r160":
+                rows[seat] = seat_models.probe_key(tag, "mtb_bp_malakai_rail_left")
+                continue
             now = plan.get(seat)
             if not (isinstance(now, str) and now.startswith(f"mtb_bp_{kind}_crew_")):
                 bad.append(f"{seat}={now}")
@@ -1202,8 +1274,10 @@ class CrewHireSession(ss.ShipSession):
             self.s.save_result = lambda result: (got.update(result), saver(result))
             # the rail probe: a fixed window of fire after the crew's first shot (every seat the same chance), the frames at the crew's first fire,
             # his group's start raised for the six men who share it, every armed seat's shots
-            extra = ({"until_shots": None, "fire_frames_on": None, "fire_window": PROBE_WINDOW, "fight": FIGHT_LIMIT + PROBE_WINDOW,
-                      "ammo_set": {"malakai": pr["ammo"]}, "seat_report": True} if probe else {"until_shots": "malakai", "fire_frames_on": "malakai"})
+            seat = mk["seats"][side]
+            shot_frames = [{"seat": s_, "frames": fr, "burst": 3, "gap": 0.4} for s_, fr in SHOT_FRAMES.items() if s_ == seat or s_ in probe]
+            extra = ({"until_shots": None, "fire_window": PROBE_WINDOW, "fight": FIGHT_LIMIT + PROBE_WINDOW, "ammo_set": {"malakai": pr["ammo"]},
+                      "seat_report": True, "shot_frames": shot_frames} if probe else {"until_shots": "malakai", "seat_report": True, "shot_frames": shot_frames})
             try:
                 # the overview frames first (crew_hire_right is the analysis' reference of the battle's light), then the seats' close frames placed from
                 # the men's own positions (Session.seat_shots: every candidate shot, the analysis keeps the first the rigging does not block); the same
@@ -1213,7 +1287,7 @@ class CrewHireSession(ss.ShipSession):
                 # inside his rifle's range of 180 m (the crew's crossbows reach as far); the fire frames are taken at HIS first counted shot (else 30 s
                 # into the crew's fire)
                 self.s.battle({"label": "crew_hire", "from_game": True, "ammo_report": True, "fight": FIGHT_LIMIT, "shots": ["right", "left", "wheel_30", "deck", "helm_close"],
-                               "seat_shots": SEAT_FRAMES, "fire_seat_shots": SEAT_FRAMES, "fire_shot_after": 2, "fight_cam": "right", **extra})
+                               "seat_shots": [f for f in SEAT_FRAMES if probe or not f.startswith("probe_")], "fight_cam": "right", **extra})
             finally:
                 self.s.save_result = saver
                 self.s.malakai = None
@@ -1230,11 +1304,13 @@ class CrewHireSession(ss.ShipSession):
                  "the other side's seat 1 an ordinary man of the hired kind",
                  ("no men read" if n == 0 else "; ".join(f"{'ok' if c['ok'] else 'FAIL'} {c['check']} (got {c['got']})" for c in checks)) + (" [fake: from the seat plan]" if self.fake else ""),
                  "ok" if a_ok else "FAILED", "men_crew_hire.txt")
-        frames = [f"crew_hire_{n_}.png" for n_ in SEAT_FRAMES + ["helm_close"]] + [f"crew_hire_firing_{n_}.png" for n_ in SEAT_FRAMES] + ["crew_hire_fight.png"]
-        cams = {**{n_: v for n_, v in (got.get("seat_shots") or {}).items()}, **{"firing " + n_: v for n_, v in (got.get("fire_seat_shots") or {}).items()}}
+        frames = ([f"crew_hire_{n_}.png" for n_ in SEAT_FRAMES + ["helm_close"]] + [f"crew_hire_firing_{n_}.png" for n_ in SEAT_FRAMES if n_ != "seat1_left"]
+                  + ["crew_hire_fight.png"])
+        cams = {**{n_: v for n_, v in (got.get("seat_shots") or {}).items()}, **{"firing " + n_: v for f_ in (got.get("shot_frames") or {}).values() for n_, v in (f_.get("frames") or {}).items()}}
         self.camera_lines = cams
-        self.row("A (look)", "his own body and rifle at the right rail with both neighbours (height, scale, feet, the rail), his head and hands (the rifle, the axe), the "
-                 "same for the left seat 1 (an ordinary crossbowman), the engineer at the wheel; two frames of him from the proven overview cameras (deck 9°, right 7°); at deployment and 3 s into the fire; no frame misplaced (camera inside the rail) or blocked by the rigging",
+        self.row("A (look)", "his own body and rifle at the right rail with both neighbours (height, scale, feet, the rail), his hands (the rifle), the left seat 1 (an ordinary "
+                 "crossbowman), the engineer at the wheel; three frames of him (aft_tent, far_out, deck_aft) at deployment and at HIS OWN counted shot (a burst "
+                 "of three); the probe's seats the same; no frame misplaced, blocked by the rigging or empty",
                  "pictures only (judged by eye); each seat frame: the first candidate the rigging does not block (the analysis at the end)" if not self.fake
                  else "not measured (fake: no battle)", "see pictures" if not self.fake else "not measured", ", ".join(frames))
         start = None
@@ -1612,13 +1688,16 @@ class CrewHireSession(ss.ShipSession):
 
 
 # the seats' close frames (data/crew_cycle.json seat_frames): Malakai at the right rail, the left side's seat 1 (an ordinary crossbowman)
-SEAT_FRAMES = ["mal_right", "mal_right_face", "seat1_left", "seat1_left_face", "mal_right_from_deck", "mal_right_from_right"]
+SEAT_FRAMES = ["mal_right", "mal_right_from_right", "mal_right_from_deck", "seat1_left", "probe_a", "probe_a_from_left", "probe_a_from_deck", "probe_b_from_left"]
 # a frame is blocked when more than this share of its centre (24 px blocks) is darker than half the light of crew_hire_right's centre (the same
 # battle's overview): run 20261115-091818's frames through the net 0.26-0.49, its clear frames 0.08-0.17
 BLOCKED_SHARE, DARK_OF_REF = 0.22, 0.5
 # a frame is empty when its centre has almost no detail (fog or sky; run 20261127-215653's crew_hire_firing_mal_right: luma 190, «clear» by
-# darkness alone): the standard deviation of the centre's luma under this
-EMPTY_STD = 9
+# darkness alone): the standard deviation of the centre's luma under EMPTY_STD, or (run 20261127-225138: crew_hire_firing_mal_right__aft_gap,
+# pure fog at std 9.7, passed «clear» at dark share 0.0) the centre's detail under EMPTY_DETAIL: the mean of the game's edge filter (PIL
+# FIND_EDGES) over the centre shrunk to a quarter. That run: the fog 5.4, a lens inside a shield 4.6 (seat1_left__out_low), every frame with a
+# man in it 6.8 or more (the darkest, through the net, 6.8-7.5; the rest 8.7-20)
+EMPTY_STD, EMPTY_DETAIL = 9, 6.0
 # C: the click «Пусто» this long after the open, by the game's own timer (the panel's read time is 1000 ms)
 CLICK_MS = 500
 # H: the fight's hard limit in real seconds (the battle at speed 3): long enough for his first shot after the crew's (run 20261115-102045: the crew
@@ -1639,50 +1718,6 @@ def parse_seat_report(text):
     return out
 
 
-PROBE_CAUSES = {
-    "hero": "autonomous_rider_hero: the flag silences a seat of this (the character's) unit; fix: the flag off on his rail rows (tools/crew_options.py malakai_rows)",
-    "rifle": "his rifle (wh3_dlc25_dwf_malakai_rifle and its bullet) does not fire from the crew's rifle seat; fix: his rail weapon from a crew rifle the table fires (the bullet's numbers kept), then the same probe",
-    "body": "his body (the variant mtb_v_malakai_rail: his on-foot definition) does not fire on the crew's table; fix: his look on a crew body's definition (the rifle on be_prop_3), then the same probe",
-    "both": "his body and his rifle together (each fires alone with the crossbowman's other half); the next probe splits the variant's props",
-}
-
-
-def probe_verdict(shots, tags, controls, his_seat):
-    """The rail probe's answer from every armed seat's shots ({seat: (group, N)}): a seat counts only on a side where a control crossbow fired.
-    tags {seat: tag} (PROBE, his own seat added as «bgh»). -> (cause key or None, text)."""
-    side = lambda seat: "left" if "_left" in seat else "right"
-    fired_side = {sd: any(shots.get(c, (None, 0))[1] > 0 for c in controls if side(c) == sd) for sd in ("left", "right")}
-    per = {}
-    for seat, tag in tags.items():
-        n = shots.get(seat, (None, None))[1]
-        per.setdefault(tag, []).append((seat, n, fired_side[side(seat)]))
-
-    def state(tag):
-        rows = [r for r in per.get(tag, []) if r[2] and r[1] is not None]
-        if not rows:
-            return "unknown"
-        return "fires" if any(r[1] > 0 for r in rows) else "silent"
-    st = {tag: state(tag) for tag in ("h", "b", "g", "bg", "bgh")}
-    text = (f"controls fired: left {fired_side['left']}, right {fired_side['right']}; " +
-            "; ".join(f"{tag} {st[tag]} ({', '.join(f'{s_}={n}' + ('' if ok else ' [side not measured]') for s_, n, ok in per.get(tag, []))})" for tag in st))
-    if not any(fired_side.values()):
-        return None, "not measured: no control crossbow fired; " + text
-    if st["bgh"] == "fires":
-        return None, f"his own row fires on some seat (his seat {his_seat}: {shots.get(his_seat)}): the silence was the seat or the side; " + text
-    if st["bg"] == "fires":
-        return "hero", text
-    if st["bg"] == "silent":
-        if st["g"] == "silent" and st["b"] == "fires":
-            return "rifle", text
-        if st["g"] == "fires" and st["b"] == "silent":
-            return "body", text
-        if st["g"] == "fires" and st["b"] == "fires":
-            return "both", text
-        if st["g"] == "silent" and st["b"] == "silent":
-            return None, "his body and his rifle EACH silence a seat (b and g both silent): two causes; " + text
-    return None, "undecided (a tag not measured): " + text
-
-
 def dark_share(Image, path, t):
     im = Image.open(path).convert("L")
     w, h = im.size
@@ -1697,6 +1732,21 @@ def centre_std(Image, ImageStat, path):
     im = Image.open(path).convert("L")
     w, h = im.size
     return round(ImageStat.Stat(im.crop((int(w * .25), int(h * .2), int(w * .75), int(h * .78)))).stddev[0], 1)
+
+
+def centre_detail(Image, ImageStat, path):
+    from PIL import ImageFilter
+    im = Image.open(path).convert("L")
+    w, h = im.size
+    c = im.crop((int(w * .25), int(h * .2), int(w * .75), int(h * .78)))
+    c = c.resize((max(1, c.width // 4), max(1, c.height // 4)), Image.BOX)
+    return round(ImageStat.Stat(c.filter(ImageFilter.FIND_EDGES)).mean[0], 2)
+
+
+def is_empty(Image, ImageStat, path):
+    """(empty?, std, detail) of a frame's centre (EMPTY_STD, EMPTY_DETAIL)."""
+    std, detail = centre_std(Image, ImageStat, path), centre_detail(Image, ImageStat, path)
+    return (std < EMPTY_STD or detail < EMPTY_DETAIL), std, detail
 
 
 def choose_frames(run_dir, Image, ImageStat):
@@ -1715,7 +1765,7 @@ def choose_frames(run_dir, Image, ImageStat):
         t, how = 28, "darker than 28 (no crew_hire_right.png)"
     out = {"_rule": f"misplaced: the camera not where C.seat_camera's geometry wants it (not shot); occluded: another man of the barge on the line to "
                     f"him (not shot); blocked: more than {BLOCKED_SHARE} of the centre's 24 px blocks {how}; empty: the centre's luma deviates less than "
-                    f"{EMPTY_STD} (fog, sky)"}
+                    f"{EMPTY_STD} or its detail (edges of the centre at a quarter size) is under {EMPTY_DETAIL} (fog, sky, a lens inside a shield)"}
     # the camera lines of the battle (tools/crew_cycle.py Session.seat_shots): a candidate the geometry refused says «misplaced»
     path = run_dir / "seat_cameras.json"
     cams = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -1726,8 +1776,8 @@ def choose_frames(run_dir, Image, ImageStat):
             misplaced = [l.split(":", 1)[0] for l in lines if ": misplaced" in l]
             occluded = [l.split(":", 1)[0] for l in lines if ": occluded" in l]
             got = {c: dark_share(Image, run_dir / f"{prefix}_{name}__{c}.png", t) for c in order if (run_dir / f"{prefix}_{name}__{c}.png").exists()}
-            empty = {c: centre_std(Image, ImageStat, run_dir / f"{prefix}_{name}__{c}.png") for c in got}
-            empty = {c: v for c, v in empty.items() if v < EMPTY_STD}
+            empty = {c: is_empty(Image, ImageStat, run_dir / f"{prefix}_{name}__{c}.png") for c in got}
+            empty = {c: f"std {v[1]}, detail {v[2]}" for c, v in empty.items() if v[0]}
             key = f"{prefix}_{name}"
             if not got:
                 out[key] = {"candidates": {}, "chosen": None, "misplaced": misplaced, "occluded": occluded,
@@ -1869,14 +1919,28 @@ make(dl, 'choice_button'); make(dl, 'choice_button')
 make(make(make(make(layouts, 'mission_active', false), 'mission_complete'), 'footer'), 'button_accept')
 local incident_layout = make(layouts, 'incident_active', false)
 local incident_text = make(incident_layout, 'dy_title')
-local tick = make(make(make(events, 'button_set'), 'accept_holder'), 'button_accept')
+local tick_set = make(events, 'button_set')
+local tick = make(make(tick_set, 'accept_holder'), 'button_accept')
+-- an incident by script comes LARGE (run 20261127-225138: layout incident_large, no tick): its footer's button_ok closes the panel, the tick hidden
+local large = make(layouts, 'incident_large', false)
+local large_ok = make(make(make(large, 'background'), 'footer'), 'button_ok')
+make(find_uicomponent(large, 'background', 'footer'), 'text_button', false)
 local queue = {}
 fake_dilemma_keys = {}         -- a queued message that is a dilemma (its layout, its visible choices; CampaignUI says it waits for an answer)
+fake_large_keys = {}           -- a queued message that is a large incident (its layout incident_large, its footer's button_ok)
+-- the game's order (run 20261127-215653, the mod's log): the events panel shown, then PanelOpenedCampaign 'events'; gone, PanelClosedCampaign 'events'
+local was_on = false
 local function show()
   local on = #queue > 0
   local dilemma = on and fake_dilemma_keys[queue[1]] == true
-  events:SetVisible(on); incident_layout:SetVisible(on and not dilemma); dl:SetVisible(dilemma)
+  local big = on and not dilemma and fake_large_keys[queue[1]] == true
+  events:SetVisible(on); incident_layout:SetVisible(on and not dilemma and not big); dl:SetVisible(dilemma)
+  large:SetVisible(big); tick_set:SetVisible(on and not dilemma and not big)
   if on then incident_text:SetStateText(queue[1]) end
+  if on ~= was_on then
+    was_on = on
+    fake_fire(on and 'PanelOpenedCampaign' or 'PanelClosedCampaign', nil, {string = 'events', component = events._addr})
+  end
 end
 fake_events_queue = queue
 function fake_push_event(key) queue[#queue + 1] = key; show() end
@@ -1940,10 +2004,17 @@ end
 fake_incidents = {}
 cm.trigger_incident = function(self, faction, key, now)
   if not fake_incidents[key] then return false end
+  -- the game's order: IncidentOccuredEvent first, then its message (the events panel and PanelOpenedCampaign 'events', in show)
+  fake_large_keys[key] = true
+  fake_fire('IncidentOccuredEvent', nil, {string = key, dilemma = function() return key end, faction = function() return f end})
   fake_push_event(key)
-  fake_fire('IncidentOccuredEvent', nil, {dilemma = function() return key end, faction = function() return f end})
   return true
 end
+core:add_listener('fake_events_large_ok', 'ComponentLClickUp', function(c) return c.string == 'button_ok' or c.string == 'text_button' end, function(c)
+  local ok, b = pcall(UIComponent, c.component)
+  if not (ok and b and b == large_ok and b:VisibleFromRoot() and #queue > 0 and fake_large_keys[queue[1]]) then return end
+  table.remove(queue, 1); show()
+end, true)
 core:add_listener('fake_events_accept', 'ComponentLClickUp', function(c) return c.string == 'button_accept' end, function(c)
   local ok, b = pcall(UIComponent, c.component)
   if not (ok and b and b == tick and b:VisibleFromRoot()) then return end       -- a hidden button_accept: nothing happens
@@ -2010,7 +2081,7 @@ core.add_listener = function(self, name, ...) if name == 'tww3_mtb_ship_turn_end
     "swap_models": ("battle", None),
     # the event message is not dismissed (the tick does nothing, as the hidden button_accept did in run 20261115-091818): «moment» must fail as the
     # session's own failure to answer it, and every later step that needs the screen must say «precondition failed», not fail deep in a click
-    "event_stays": ("moment", "core:remove_listener('fake_events_accept')\n"),
+    "event_stays": ("moment", "core:remove_listener('fake_events_accept'); core:remove_listener('fake_events_large_ok')\n"),
     # the message is answered and gone from the screen, but the ui manager's flag the mod's blocker reads stays set: «moment» must say «MOD: stale
     # blocker» (a defect of the mod's rule, not of the session), the later steps the same as their precondition
     "stale_blocker": ("moment", r"""
@@ -2172,10 +2243,10 @@ def plan_text(args, limit):
         "     ONE battle (A: men from memory: var=mtb_v_malakai_rail once at the right rail, mtb_v_helm_crew at the helm, no mtb_dwf_malakai_captain;",
         "     H: his man carries mtb_w_malakai_rail; the fight goes on until the ammunition module counts HIS first shot (at most 150 s, then 12 s),",
         "     the fire frames at that shot; the report's part «malakai rail <left>/90 shots N>0», the riflemen's part starts at the panel's number;",
-        "     overview frames right, left, wheel_30, deck, helm_close; the seat frames mal_right(_face), seat1_left(_face) placed from the men's own",
-        "     positions, outside the hull aft of the seat, three candidates each, again 3 s into the crew's fire at a tenth of the speed; the",
-        "     candidate not outside the rail «misplaced» before the move; two frames of him from the deck and right cameras (9°, 7°); the",
-        "     analysis keeps the first candidate the rigging does not block, «blocked» otherwise; E: the start ammunition against the panel's);",
+        "     overview frames right, left, wheel_30, deck, helm_close; his three frames mal_right (aft_tent), mal_right_from_right (far_out),",
+        "     mal_right_from_deck (deck_aft), seat1_left, the probe's probe_a* (ap_crew_left_3) and probe_b_from_left (ap_crew_left_2), placed",
+        "     from the men's own positions; the firing frames of each at ITS OWN counted shot, a burst of three at a tenth of the speed; the",
+        "     analysis drops a blocked or empty (no detail: fog) candidate; E: the start ammunition against the panel's);",
         "     the campaign Lua again; D: «Манекен» demolished by the panel's round button (the game's refund on the slot, the tooltip, the",
         "     treasury), the panel closed; C/D: turn end 4: the turn start's messages answered, the HUD's «!», the first open BY THE HUD'S HANDLER",
         "     (FAILED if it does not open with nothing in the way), its foot (the crossbows leaving), «Пусто» by the game's timer 0.5 s after the open",

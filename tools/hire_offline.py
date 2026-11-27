@@ -59,13 +59,15 @@ FILES, _ = pfh5.read_pack(PACK.read_bytes())
 SRC = FILES[f"script{SEP}campaign{SEP}mod{SEP}tww3_mtb_crew.lua"].decode("utf-8")
 # the model each of the pack's seat rows shows (tools/seat_models.py; the game's own definitions are not read here: a stock one is unknown)
 LAYOUTS = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")) | json.loads((REPO / "data" / "weapon_layouts.json").read_text(encoding="utf-8"))
-TABLES = seat_models.pack_tables(FILES, LAYOUTS, ("battle_personalities", "variants", "battle_entity_stats", "missile_weapons"))
+TABLES = seat_models.pack_tables(FILES, LAYOUTS, ("battle_personalities", "variants", "battle_entity_stats", "missile_weapons", "projectiles"))
 RAIL = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]
 BROKEN = sys.argv[sys.argv.index("--break") + 1:][:1] if "--break" in sys.argv else []
 if BROKEN == ["swap_models"]:     # the model check must catch it
     seat_models.swap_malakai_variants(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"], "mtb_bp_helm_crew")
 if BROKEN == ["no_rail_weapon"]:     # the fire check must catch it
     seat_models.break_rail_weapon(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"])
+if BROKEN == ["rail_range"]:     # the range check must catch it (the lower deck's seats: tools/seat_models.py RAIL_DIRECT_RANGE)
+    seat_models.break_rail_range(TABLES, RAIL["weapon"]["key"])
 MODELS = seat_models.seat_models(FILES, TABLES)
 failed = 0
 
