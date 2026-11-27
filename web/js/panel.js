@@ -868,8 +868,10 @@ function unitInfo(parent, id, spec, flags = {}) {
             r.value.SetStateText(colour(kind, b ? b.battle : 0, num(b && b.battle ? FX.applyPct(base[kind], b.battle, kind) : base[kind])));
         }
         if (info.rows.damage && !ab) {
-            const b = bonus.damage, d0 = (n.damage + n.ap) * n.shots * n.volley;
-            info.rows.damage.value.SetStateText(colour('damage', b ? b.battle : 0, num(b && b.battle ? FX.applyPct(d0, b.battle, 'damage') : d0)));
+            // one projectile's damage with the bonus as the battle's row carries it (FX.applyDamage), times projectiles and volley
+            const b = bonus.damage, pct = b ? b.battle : 0, x = pct ? FX.applyDamage(n.damage, n.ap, pct) : {damage: n.damage, ap: n.ap}, k = n.shots * n.volley;
+            info.rows.damage.value.SetStateText(colour('damage', pct, num((x.damage + x.ap) * k)));
+            if (info.rows.ap) info.rows.ap.value.SetStateText(colour('damage', pct, num(x.ap * k)));
         }
         // a line a kind: the total of its sources; none applied in battle yet: grey, «— в бою пока не действует»; some: what the battle uses beside it
         const lines = FX.CREW_KINDS.filter(k => bonus[k] && (bonus[k].pct || bonus[k].battle) && (k !== 'ammo' || n.ammo)).map(k => {

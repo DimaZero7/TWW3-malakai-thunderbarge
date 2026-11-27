@@ -280,6 +280,106 @@
    "tr": 0,
    "tu": 2.8,
    "fov": 30
+  },
+  {
+   "name": "cannon_left_out",
+   "f": 12,
+   "r": -9,
+   "u": 3,
+   "tf": 6.9,
+   "tr": -1.8,
+   "tu": 1.4,
+   "fov": 30
+  },
+  {
+   "name": "cannon_right_out",
+   "f": 12,
+   "r": 9,
+   "u": 3,
+   "tf": 6.9,
+   "tr": 1.8,
+   "tu": 1.4,
+   "fov": 30
+  },
+  {
+   "name": "cannon_left_side",
+   "f": 6,
+   "r": -12,
+   "u": 2,
+   "tf": 6.9,
+   "tr": -1.8,
+   "tu": 1.4,
+   "fov": 30
+  },
+  {
+   "name": "cannon_right_side",
+   "f": 6,
+   "r": 12,
+   "u": 2,
+   "tf": 6.9,
+   "tr": 1.8,
+   "tu": 1.4,
+   "fov": 30
+  },
+  {
+   "name": "bay_left_below",
+   "f": 0,
+   "r": -9,
+   "u": -4,
+   "tf": 0,
+   "tr": -1,
+   "tu": 0,
+   "fov": 40
+  },
+  {
+   "name": "bay_right_below",
+   "f": 0,
+   "r": 9,
+   "u": -4,
+   "tf": 0,
+   "tr": 1,
+   "tu": 0,
+   "fov": 40
+  },
+  {
+   "name": "cupola_front_out",
+   "f": 10,
+   "r": -12,
+   "u": 28,
+   "tf": 4.2,
+   "tr": 0,
+   "tu": 24.9,
+   "fov": 30
+  },
+  {
+   "name": "cupola_rear_out",
+   "f": -12,
+   "r": -12,
+   "u": 28,
+   "tf": -6.2,
+   "tr": 0,
+   "tu": 24.7,
+   "fov": 30
+  },
+  {
+   "name": "cupola_side",
+   "f": -1,
+   "r": -16,
+   "u": 27,
+   "tf": -1,
+   "tr": 0,
+   "tu": 24.8,
+   "fov": 40
+  },
+  {
+   "name": "harpoon_side",
+   "f": 16,
+   "r": -14,
+   "u": 20,
+   "tf": 15,
+   "tr": 0,
+   "tu": 18,
+   "fov": 30
   }
  ],
  "seat_frames": {
@@ -352,9 +452,16 @@
     {
      "c": "deck_aft",
      "f": -4.0,
-     "o": -1.5,
-     "u": 3.3,
-     "fov": 26
+     "o": -1.0,
+     "u": 3.8,
+     "fov": 21
+    },
+    {
+     "c": "deck_aft_high",
+     "f": -3.4,
+     "o": -1.2,
+     "u": 4.6,
+     "fov": 24
     }
    ]
   },
@@ -483,6 +590,114 @@
      "o": 12.0,
      "u": 3.5,
      "fov": 9
+    }
+   ]
+  },
+  "place_cannon_left": {
+   "seat": "ap_cannon_left",
+   "look": {
+    "u": 0.5
+   },
+   "candidates": [
+    {
+     "c": "out",
+     "camera": "cannon_left_out",
+     "fov": 24
+    },
+    {
+     "c": "side",
+     "camera": "cannon_left_side",
+     "fov": 24
+    }
+   ]
+  },
+  "place_cannon_right": {
+   "seat": "ap_cannon_right",
+   "look": {
+    "u": 0.5
+   },
+   "candidates": [
+    {
+     "c": "out",
+     "camera": "cannon_right_out",
+     "fov": 24
+    },
+    {
+     "c": "side",
+     "camera": "cannon_right_side",
+     "fov": 24
+    }
+   ]
+  },
+  "place_bay_left_front": {
+   "seat": "ap_bomb_bay_left_front",
+   "look": {
+    "u": 0.0
+   },
+   "candidates": [
+    {
+     "c": "below",
+     "camera": "bay_left_below",
+     "fov": 30
+    },
+    {
+     "c": "keel",
+     "camera": "below",
+     "fov": 30
+    }
+   ]
+  },
+  "place_bay_right_rear": {
+   "seat": "ap_bomb_bay_right_rear",
+   "look": {
+    "u": 0.0
+   },
+   "candidates": [
+    {
+     "c": "below",
+     "camera": "bay_right_below",
+     "fov": 30
+    },
+    {
+     "c": "keel",
+     "camera": "below",
+     "fov": 30
+    }
+   ]
+  },
+  "place_cupola_front": {
+   "seat": "ap_cupola_front",
+   "look": {
+    "u": 0.8
+   },
+   "candidates": [
+    {
+     "c": "out",
+     "camera": "cupola_front_out",
+     "fov": 20
+    },
+    {
+     "c": "side",
+     "camera": "cupola_side",
+     "fov": 20
+    }
+   ]
+  },
+  "place_cupola_rear": {
+   "seat": "ap_cupola_rear",
+   "look": {
+    "u": 0.8
+   },
+   "candidates": [
+    {
+     "c": "out",
+     "camera": "cupola_rear_out",
+     "fov": 20
+    },
+    {
+     "c": "side",
+     "camera": "cupola_side",
+     "fov": 20
     }
    ]
   }

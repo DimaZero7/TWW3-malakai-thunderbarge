@@ -48,6 +48,9 @@ _burst3. Since the same run: the lord's state is read at deployment AND after th
 commanding, a character, its HP, its abilities against the run with the flag, LORD_BASELINE), Malakai's wounds and his force after the battle
 (the campaign), and two frames of the barge's centre (centre_high, centre_side: the unit's own man, «vector 180» of men_crew_hire.txt, at the
 unit's origin) for the upright bare-chested Malakai seen there.
+Since run 20261128-013250 (he aims and fires at the rail): the rail probe is OFF by default (--option rail_probe=1 puts it back), the battle has ONE
+Malakai body and attacks; his frames at his own shot (judged from _burst2 / _burst3); the hull's mount row read from memory before the battle
+against the places (row «Hull», frames front / below). The panel's other places: tools/tests/crew_places_session.py (session crew_places).
 """
 import argparse
 import json
@@ -153,11 +156,15 @@ LORD_BASELINE = {"type": "mtb_dwf_cha_malakai_thunderbarge", "commanding": "true
                  "passive": "wh_main_lord_passive_deathblow,wh3_main_unit_passive_single_entity"}
 # the overview cameras at the barge's centre (data/crew_cycle.json cameras): where the unit's own man stands (men_crew_hire.txt «vector 180»)
 CENTRE_SHOTS = ["centre_high", "centre_side"]
+# the hull's look (the mount row: the harpoon, patches over the gun ports and the bomb niches) at deployment: the bow from ahead (the gun ports, the
+# harpoon) and the keel from below (the bomb niches); data/crew_cycle.json cameras «front», «below»
+HULL_SHOTS = ["front", "below"]
 
 
 def probe_option(items):
-    """--option rail_probe=0|1 (default 1) out of the list; the rest for the other options."""
-    on, rest = True, []
+    """--option rail_probe=0|1 (default 0 since run 20261128-013250: the probe has done its job, the default battle has ONE Malakai body) out of
+    the list; the rest for the other options."""
+    on, rest = False, []
     for item in items:
         name, _, value = item.partition("=")
         if name.strip() == "rail_probe":
@@ -172,10 +179,21 @@ def probe_option(items):
 PROBE_GUNS = ()     # the probe's own weapons (PROBE_TAGS gun other than «ship»), each <his weapon key>_<gun>; none since run 20261128-004857
 
 
+def boost_suffix(b):
+    """The tail of a seat row's key for a group's boost as the crew module names it (I.crew boost): the bonus code since stage 5 ('a105_r105_t95'
+    -> '_a105_r105_t95', '' -> ''), the level before it (1 -> '_b1', 0 -> '')."""
+    if isinstance(b, str):
+        return f"_{b}" if b else ""
+    return f"_b{b}" if b else ""
+
+
+BOOST_TAIL = r"(_b\d+|(_[a-z]\d+)+)"     # a seat row's boost tail, either naming
+
+
 def probe_hired_rows(pers, seat):
-    """The hired kind's rows of one seat in the pack (mtb_bp_<kind>_crew_<seat> and its boost levels _b<n>)."""
+    """The hired kind's rows of one seat in the pack (mtb_bp_<kind>_crew_<seat> and its boost rows: _b<n>, or the bonus codes since stage 5)."""
     base = f"mtb_bp_{PLAN['hire'][1]}_{seat.removeprefix('ap_')}"
-    return [r for r in pers if r["key"] == base or re.fullmatch(re.escape(base) + r"_b\d+", r["key"])]
+    return [r for r in pers if r["key"] == base or re.fullmatch(re.escape(base) + BOOST_TAIL, r["key"])]
 
 
 def probe_tables(files):
@@ -421,9 +439,12 @@ class CrewHireSession(ss.ShipSession):
         c = d["after"]
         g = c.get("groups") or {}
         places = {x: (g.get(x) or {}).get("place") for x in OWNED}
-        ok = back and places.get("rifles") and places.get("cannons") and (c.get("old") or {}).get("cannons") == "empty" and (c.get("boost") or {}).get("rifles") == 1
+        # the riflemen's boost of the dummy: level 1 before stage 5, a bonus code since (accuracy from the dummy: 'a105…')
+        rb = (c.get("boost") or {}).get("rifles")
+        ok = back and places.get("rifles") and places.get("cannons") and (c.get("old") or {}).get("cannons") == "empty" and rb not in (None, 0, "")
         return ("ok" if ok and once else "differs"), (f"{text}; places {places}; the old module: cannons {(c.get('old') or {}).get('cannons')} (the bare bay: "
-                                                     f"expected empty), rifles boost {(c.get('boost') or {}).get('rifles')} (expected 1); rifles open {g.get('rifles', {}).get('options')}"), d
+                                                     f"expected empty), rifles boost {rb!r} (expected one: level 1 or a bonus code), the percents "
+                                                     f"{(c.get('bonus') or {}).get('rifles')}; rifles open {g.get('rifles', {}).get('options')}"), d
 
     # -- the hire through the panel's own handlers: the area, the card; the gold once, the order waits, the seats unchanged
     def shire(self):
@@ -578,13 +599,14 @@ class CrewHireSession(ss.ShipSession):
         mk, side = self.c["malakai"], self.c["plan"]["side"]
         rifles = [s for s in self.c["rifle_seats"] if s != mk["seats"][side]]
         rows = {s: plan.get(s) for s in rifles}
-        boosted = all(str(v).startswith(f"mtb_bp_{o}_") and str(v).endswith("_b1") for v in rows.values())
+        tail = boost_suffix((c.get("boost") or {}).get(g))
+        boosted = bool(tail) and all(str(v) == f"mtb_bp_{o}_{s.removeprefix('ap_')}{tail}" for s, v in rows.items())
         ok = back and c["groups"][g].get("standing") == o and (c.get("old") or {}).get(g) == o and boosted and plan.get(mk["seats"][side]) == f"mtb_bp_malakai_rail_{side}" \
             and plan.get(mk["helm_seat"]) == mk["helm_crew"] and c.get("status") == "applied"
         self.before_battle = c
         status = "failed" if b1_verdict == "FAILED" else ("ok" if ok and once and b1_verdict == "ok" else "differs")
         return status, (f"B.1: {b1_measured} (reason «{why}»); {text}; the model {g} {c['groups'][g].get('standing')}, the old module {(c.get('old') or {}).get(g)}; "
-                        f"the 11 rifle seats {'all ' + o + ' at boost 1' if boosted else rows}; Malakai {mk['seats'][side]} -> {plan.get(mk['seats'][side])}, helm -> "
+                        f"the 11 rifle seats {'all ' + o + ' with the boost tail ' + tail if boosted else rows}; Malakai {mk['seats'][side]} -> {plan.get(mk['seats'][side])}, helm -> "
                         f"{plan.get(mk['helm_seat'])}; crew status {c.get('status')}; bridge writes {c['bridge']['writes']}; cargo {c.get('cargo')} "
                         f"(the battle's {c.get('cargo_battle')})"), {**d, "watch": watch, "mid": mid, "log": logs}
 
@@ -1215,7 +1237,8 @@ class CrewHireSession(ss.ShipSession):
                  mem_text + (" [fake: from the seat plan and the pack's tables]" if self.fake else ""), "ok" if memory_ok else "FAILED", "men_crew_hire.txt")
         self.row("H (fire)", f"the ammunition report's own part «malakai rail <left>/<start> shots N»: start {gun.get('ammo')}, N > 0; the riflemen's part "
                  "starts at the panel's number and holds none of his shots", ammo_text, ammo_verdict, "stats_crew_hire.txt")
-        frames = ", ".join(f"crew_hire_{n}.png, crew_hire_firing_{n}.png (+ __<camera>_burst2, _burst3)" for n in ("mal_right_from_right", "mal_right_from_deck", "mal_right"))
+        # judged from the burst's second and third pictures (the first often caught the camera still moving: run 20261128-004857)
+        frames = ", ".join(f"crew_hire_{n}.png; at his shot crew_hire_firing_{n}__<camera>_burst2.png, _burst3.png" for n in ("mal_right_from_right", "mal_right_from_deck", "mal_right"))
         self.row("H (look)", "at deployment and at his own shot: the rifle in his hands over the rail, aimed outward, the flash or the raised rifle in one of "
                  "the burst; not the table's non-shooting pose (the rifle docked, empty fists on the rail: run 20261127-225138); his body at the "
                  "neighbours' depth", "pictures only (judged by eye)" if not self.fake else "not measured (fake)",
@@ -1326,15 +1349,45 @@ class CrewHireSession(ss.ShipSession):
                  "read_crew_hire.txt, read_crew_hire_after.txt")
         return ("ok" if ok else "failed"), "L: " + ("ok" if ok else "FAILED " + "; ".join(f[0] for f in facts if not f[1]))
 
-    def fake_men(self):
-        """The fake has no battle: the men a battle would read, from the crew module's seat plan and the pack's rows (their variants)."""
-        plan = self.crew().get("plan") or {}
-        lines = ["script (fake: the crew module's seat plan, the pack's battle_personalities -> variants)"]
+    def fake_men(self, label="crew_hire"):
+        """The fake has no battle: the men a battle would read, from what the crew module's last write put on the seats (the fake's recorder of
+        apply: tww3_mtb_crew.last_plan; its seat plan before any write) and the pack's rows (their variants, their weapons)."""
+        plan = {}
+        written = self.send("return fake_last_plan", 5).get("result")
+        try:
+            plan = {str(k): str(v) for k, v in written.items()} if written is not None else {}
+        except AttributeError:
+            plan = {}
+        plan = plan or (self.crew().get("plan") or {})
+        lines = ["script (fake: the seats as the crew module's last write left them, the pack's battle_personalities -> variants)"]
         for i, (seat, row) in enumerate(sorted(plan.items())):
             lines.append(f"{i} {seat} {row} var={self.fake_variants.get(row, '?')} anim=- w={self.fake_weapons.get(row, '?')} at 0 0 0")
         text = "\n".join(lines)
-        (self.dir / "men_crew_hire.txt").write_text(text, encoding="utf-8")
+        (self.dir / f"men_{label}.txt").write_text(text, encoding="utf-8")
         return text
+
+    @staticmethod
+    def hull_expect(c):
+        """The hull's code (src/tww3_mtb_crew.lua write_mounts, CONFIG.hull_mounts) the places of the panel's model call for: h / n the harpoon
+        standing or not, c the gun ports' place closed (a patch over the ports), b the bomb bays' place closed or bare (a patch over the niches)."""
+        g = c.get("groups") or {}
+
+        def st(x):
+            return g.get(x) or {}
+        return (("h" if st("harpoon").get("standing") == "on" else "n") + ("" if st("cannons").get("place") else "c")
+                + ("b" if not st("bombs").get("place") or st("bombs").get("standing") in ("empty", None) else ""))
+
+    def hull_row(self, item, hull, c, frames, want=None):
+        """A row of the table: the land unit's mount row as the game holds it (I.hull_read: memory; the fake's recorder) against the hull the places
+        call for (hull_expect over the model's state as the panel draws it, or want). -> verdict."""
+        want = want or self.hull_expect(c)
+        mounts = hull.get("mounts") or {}
+        got = hull.get("code")
+        verdict = "not measured" if got is None else ("ok" if got == want else "FAILED")
+        self.row(item, f"the land unit's mount row = the hull the places call for: code «{want}» ({mounts.get(want)})",
+                 f"read from {hull.get('from')}: code «{got}» ({hull.get('row')}), offset {hull.get('offset')}" + (f", {hull['err']}" if hull.get("err") else "")
+                 + f"; the mod's own code over its get() «{hull.get('mod_code')}»", verdict, frames)
+        return verdict
 
     # -- ONE battle by tools/crew_cycle.py: the men read from memory, every seat against the old module's choice, Malakai's two seats by the hook
     def probe_on(self):
@@ -1368,6 +1421,8 @@ class CrewHireSession(ss.ShipSession):
     def sbattle(self):
         g, o = self.c["plan"]["hire"]
         pr = self.c.get("probe")
+        # the hull before the battle (the game reads the land unit's mount when it creates the unit): memory against the places of the model
+        hull, hull_crew = self.cz("hull_read"), self.crew()
         if self.fake:
             restart = self.send("return fake_restart_crew()", 20)
             self.probe_on()     # the battle's seats: the fake has no battle, the plan read after the write stands for them
@@ -1404,7 +1459,7 @@ class CrewHireSession(ss.ShipSession):
                 # centre_high / centre_side: the barge's centre where the unit's own man stands (the upright Malakai of run 20261128-004857);
                 # lord_after: the lord's unit read again after the fight (L)
                 self.s.battle({"label": "crew_hire", "from_game": True, "ammo_report": True, "fight": FIGHT_LIMIT, "lord_after": True,
-                               "shots": ["right", "left", "wheel_30", "deck", "helm_close"] + CENTRE_SHOTS,
+                               "shots": ["right", "left", "wheel_30", "deck", "helm_close"] + CENTRE_SHOTS + HULL_SHOTS,
                                "seat_shots": [f for f in SEAT_FRAMES if probe or not f.startswith("probe_")], "fight_cam": "right", **extra})
             finally:
                 self.s.save_result = saver
@@ -1435,6 +1490,8 @@ class CrewHireSession(ss.ShipSession):
                  "20261128-004857: an upright bare-chested Malakai near the ladder, fists forward as at a wheel, inboard of ap_crew_right_2)",
                  "pictures only (judged by eye)" if not self.fake else "not measured (fake)", "see pictures" if not self.fake else "not measured",
                  ", ".join(f"crew_hire_{n_}.png" for n_ in CENTRE_SHOTS))
+        hull_v = self.hull_row("Hull", hull, hull_crew, ", ".join(f"crew_hire_{n_}.png" for n_ in HULL_SHOTS) + " (judged by eye: the patch over the bomb niches, "
+                               "the open gun ports without barrels, no harpoon on the bow)")
         l_status, l_text = self.lord_rows()
         start = None
         m = re.search(rf"{g} {o} (\d+)/(\d+)", str(got.get("ammo_report") or ""))
@@ -1454,7 +1511,9 @@ class CrewHireSession(ss.ShipSession):
             h_text += "; " + p_text
         if l_status == "failed":
             h_status = "failed"
-        h_text += "; " + l_text
+        h_text += "; " + l_text + f"; the hull (memory) {hull.get('code')} ({hull.get('from')}): {hull_v}"
+        if hull_v == "FAILED":
+            h_status = "failed"
         status = "failed" if not a_ok or h_status == "failed" else ("ok" if seats_ok and h_status == "ok" and e_verdict in ("ok", "not measured" if self.fake else "ok") else "differs")
         return status, (f"{h_text}; Malakai from memory: {'; '.join(('ok ' if c['ok'] else 'FAIL ') + c['check'] + ' got ' + str(c['got']) for c in checks)}; seats as the old module chose them: "
                         f"{got.get('seats_ok')} of {want} good, bad {got.get('seats_bad')}; fired {got.get('fired')}, kills {got.get('kills')}, the barge's hp {got.get('hp')}; "
@@ -1881,28 +1940,31 @@ def is_empty(Image, ImageStat, path):
     return (std < EMPTY_STD or detail < EMPTY_DETAIL), std, detail
 
 
-def choose_frames(run_dir, Image, ImageStat):
+def choose_frames(run_dir, Image, ImageStat, label="crew_hire", names=None):
     """Each seat frame (deployment and fire): the first candidate (data/crew_cycle.json order) neither blocked by the rigging nor empty (fog, sky:
     EMPTY_STD), copied to the frame's own name; none such: the least dark one that is not empty, verdict «blocked» (or «empty» when every one is).
-    Candidates C.seat_camera refused (misplaced, occluded by another man) are named, not shot. -> {frame: {candidates, empty, chosen, verdict}}."""
+    Candidates C.seat_camera refused (misplaced, occluded by another man) are named, not shot. -> {frame: {candidates, empty, chosen, verdict}}.
+    label: the battle's label (the pictures <label>_<frame>__<candidate>.png, <label>_firing_…; the light's reference <label>_right.png); names:
+    the frames (SEAT_FRAMES by default; tools/tests/crew_places_session.py its own)."""
     import shutil as sh
     spec = json.loads((REPO / "data" / "crew_cycle.json").read_text(encoding="utf-8")).get("seat_frames") or {}
-    ref = run_dir / "crew_hire_right.png"
+    names = SEAT_FRAMES if names is None else names
+    ref = run_dir / f"{label}_right.png"
     if ref.exists():
         im = Image.open(ref).convert("L")
         w, h = im.size
         t = DARK_OF_REF * ImageStat.Stat(im.crop((int(w * .25), int(h * .2), int(w * .75), int(h * .78)))).mean[0]
-        how = f"darker than {round(t)} (half of crew_hire_right's centre)"
+        how = f"darker than {round(t)} (half of {label}_right's centre)"
     else:
-        t, how = 28, "darker than 28 (no crew_hire_right.png)"
+        t, how = 28, f"darker than 28 (no {label}_right.png)"
     out = {"_rule": f"misplaced: the camera not where C.seat_camera's geometry wants it (not shot); occluded: another man of the barge on the line to "
                     f"him (not shot); blocked: more than {BLOCKED_SHARE} of the centre's 24 px blocks {how}; empty: the centre's luma deviates less than "
                     f"{EMPTY_STD} or its detail (edges of the centre at a quarter size) is under {EMPTY_DETAIL} (fog, sky, a lens inside a shield)"}
     # the camera lines of the battle (tools/crew_cycle.py Session.seat_shots): a candidate the geometry refused says «misplaced»
     path = run_dir / "seat_cameras.json"
     cams = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    for prefix in ("crew_hire", "crew_hire_firing"):
-        for name in SEAT_FRAMES:
+    for prefix in (label, f"{label}_firing"):
+        for name in names:
             order = [c["c"] for c in (spec.get(name) or {}).get("candidates", [])]
             lines = (cams.get(prefix) or {}).get(name) or []
             misplaced = [l.split(":", 1)[0] for l in lines if ": misplaced" in l]
@@ -1997,9 +2059,10 @@ def probe_verdict(run_dir):
             "cause": cause, "means": means}
 
 
-def analyse(run_dir):
+def analyse(run_dir, label="crew_hire", names=None):
     """py -3.10 (PIL): the close-ups the session asked for (shots.json crops: <name>_<suffix>.png, twice the size), the seats' frames chosen among
-    their candidates (blocked by the rigging or clear) and the brightness of the battle's frames (mean luma of the centre half): <run>/analysis.json."""
+    their candidates (blocked by the rigging or clear) and the brightness of the battle's frames (mean luma of the centre half): <run>/analysis.json.
+    label, names: the battle's label and its seat frames (choose_frames)."""
     run_dir = Path(run_dir)
     out = {"crops": [], "brightness": {}}
     try:
@@ -2007,7 +2070,7 @@ def analyse(run_dir):
     except ImportError:
         out["error"] = "no PIL"
         return out
-    out["frames"] = choose_frames(run_dir, Image, ImageStat)
+    out["frames"] = choose_frames(run_dir, Image, ImageStat, label, names)
     if (run_dir / "probe_table.json").exists():
         out["probe"] = probe_verdict(run_dir)
     shots = json.loads((run_dir / "shots.json").read_text(encoding="utf-8")) if (run_dir / "shots.json").exists() else {}
@@ -2024,7 +2087,7 @@ def analyse(run_dir):
                 part = im.crop(box)
                 part.resize((part.width * 2, part.height * 2), Image.NEAREST).save(run_dir / f"{name}_{suffix}.png")
                 out["crops"].append(f"{name}_{suffix}.png")
-    for png in sorted(run_dir.glob("crew_hire_*.png")):
+    for png in sorted(run_dir.glob(f"{label}_*.png")):
         if png.stem.endswith(tuple(f"_{x}" for x in ("hud", "foot", "raze", "window", "upkeep", "bonus"))) or "__" in png.stem:
             continue
         im = Image.open(png).convert("L")
@@ -2068,7 +2131,18 @@ function fake_load_crew(src)
   local C = tww3_mtb_crew
   C.apply = function()
     fake_crew_writes = fake_crew_writes + 1
-    C.last_plan = C.seat_plan()
+    local plan = C.seat_plan()
+    -- a break may leave some seats as the last write had them (place_stock: the write skips a place's seats)
+    -- (the written seats outlive the module's reload after a battle, as the game's seat list does: fake_last_plan)
+    if fake_skip_seats and fake_last_plan then for s in pairs(fake_skip_seats) do plan[s] = fake_last_plan[s] end end
+    C.last_plan, fake_last_plan = plan, plan
+    -- the hull's mount row the write would point the land unit at (src/tww3_mtb_crew.lua write_mounts: its rule over get()), what the game's
+    -- memory then holds (crew_hire_session.lua I.hull_read); a break may hold it (hull_stuck: the first write's hull stays)
+    local cfg, choice = C.config(), C.get()
+    if not (fake_hull_stuck and fake_hull_code) then
+      fake_hull_code = (choice.harpoon == cfg.groups.harpoon.start and 'n' or 'h') .. (choice.cannons == 'none' and 'c' or '')
+        .. ((choice.bombs == 'none' or choice.bombs == 'empty') and 'b' or '')
+    end
     core:svr_save_string('mtb_crew_ammo_mod', tostring(C.ammo_mod()))
     C.status = 'applied'
     return true
@@ -2452,11 +2526,14 @@ def plan_text(args, limit):
         "     the fire frames at that shot; the report's part «malakai rail <left>/90 shots N>0», the riflemen's part starts at the panel's number;",
         "     overview frames right, left, wheel_30, deck, helm_close; his three frames mal_right (aft_tent), mal_right_from_right (far_out),",
         "     mal_right_from_deck (deck_aft), seat1_left, placed from the men's own positions;",
-        "     the rail probe (right side): his seat ap_crew_right_1 the SHIPPED row (his on-foot rifle copy and bullet, volley 3 at 180, hero",
-        "     flag OFF); ap_crew_right_3 h: the OLD row (his body, the flag ON) with the same new rifle; ap_crew_right_2 the control crossbowman,",
-        "     every other seat a plain crossbowman; the barge keeps the enemy abeam on its right at 90 m (C.order_side, no attack), 75 s of fire",
-        "     after the crew's first shot; each seat's frames at ITS OWN counted shot after a settle of 1.2 s, a burst of three at a tenth of the",
-        "     speed (judge _burst2 / _burst3); the table seat -> variant -> weapon -> shots -> frames (probe_table.json); centre_high and",
+        "     his seat ap_crew_right_1 the SHIPPED row (his on-foot rifle copy and bullet, volley 3 at 180, hero flag OFF), every other rifle seat",
+        "     a plain crossbowman, ONE Malakai body; his three frames at HIS OWN counted shot after a settle of 1.2 s, a burst of three at a tenth",
+        "     of the speed (judge _burst2 / _burst3); the hull: the land unit's mount row read from memory before the battle against the places",
+        "     the panel draws (here «nb»: no harpoon, the bare gun ports, no bomb bays), frames hull_front and hull_below;",
+        *(["     the rail probe ON (--option rail_probe=1): ap_crew_right_3 h: the OLD row (his body, the flag ON) with the same new rifle;",
+            "     ap_crew_right_2 the control; the barge keeps the enemy abeam on its right at 90 m (C.order_side), 75 s of fire; probe_table.json;"]
+          if getattr(args, "rail_probe", False) else []),
+        "     centre_high and",
         "     centre_side at deployment (the unit's own man at the barge's centre); L: the lord read at deployment and after the fight (alive,",
         "     commanding, a character, abilities, HP) against run 20261128-004857, after the battle Malakai not wounded and with his force;",
         "     the analysis drops a blocked or empty (no detail: fog) candidate; E: the start ammunition against the panel's);",
@@ -2469,8 +2546,8 @@ def plan_text(args, limit):
         "     recruitment window, a unit queued for gold (last: it spends gold); save.",
         "  4. STOP flag -> run_game.py closes only the game it started, waits until tasklist has no Warhammer3.exe, removes the lock;",
         "     timeline.txt (G) and the analysis (py -3.10: close-ups, the seat frames chosen, the frames' brightness), the summary's table A-H, S4.",
-        f"  hard limit {limit} s (~{limit // 60} min); expected 15-20 min (run 20261115-102045 took about 11; now the fight waits for Malakai's",
-        "  shot, the stage-4 steps add about 4 min).",
+        f"  hard limit {limit} s (~{limit // 60} min); expected 13-16 min (run 20261128-013250 with the rail probe: 15 min 6 s; without it the",
+        "  fight ends at Malakai's own counted shot and his frames).",
         "  --human-flag-ours: the neighbour's state/HUMAN_PLAYING is the author's flag for this run (read only, never removed; logged).",
     ])
 
@@ -2488,12 +2565,13 @@ def boot_movies():
 
 def run(args):
     limit = args.limit
-    probe = getattr(args, "rail_probe", True)
+    probe = getattr(args, "rail_probe", False)
     built = build_pack(probe)
     print(f"session pack {PACK}: {built['campaign']} {built['bytes']} bytes, {built['files']} files; switch on; the screen's modules from src/ (differing from "
           f"build/campaign/pack): {built['replaced_from_src'] or 'none'}; the crew module as built (its src/ checked)")
     print(f"rail_probe: " + (f"on, {built['probe_rows']} rows in {PROBE_FILE} (session pack only); seats {PROBE}, controls {PROBE_CONTROLS}; "
-                             f"his group's start {PROBE_AMMO} in that battle; the barge keeps the enemy {ORDER_SIDE}" if probe else "off (--option rail_probe=0)"))
+                             f"his group's start {PROBE_AMMO} in that battle; the barge keeps the enemy {ORDER_SIDE}" if probe
+                             else "off (the default since run 20261128-013250; --option rail_probe=1 puts it back): one Malakai body, the battle attacks"))
     cfg = make_config(probe)
     print(f"config {CONFIG}: keys {cfg['crew']['keys']}")
     print("checks before a launch (CLAUDE.md):")
@@ -2642,7 +2720,8 @@ def main(argv=None):
     ap.add_argument("--stash-user-pack", action="store_true")
     ap.add_argument("--human-flag-ours", action="store_true", help="launch with the neighbour's state/HUMAN_PLAYING present: the author's flag for this run (tools/shared_game.py; read only, never removed); without it the refusal stays")
     ap.add_argument("--option", action="append", default=[], metavar="skip_intro=0|1 | rail_probe=0|1",
-                    help="skip_intro=0: the new campaign's intro played, today's waits; rail_probe=0: the battle without the rail probe (on by default)")
+                    help="skip_intro=0: the new campaign's intro played, today's waits; rail_probe=1: the battle with the rail probe (off by default since "
+                         "run 20261128-013250)")
     ap.add_argument("--break", dest="broken", choices=sorted(BREAKS), default=None,
                     help="the dry run with the mod broken on purpose in the fake: it must FAIL (exit 1) and name the step")
     args = ap.parse_args(argv)

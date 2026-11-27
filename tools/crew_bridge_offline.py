@@ -5,13 +5,17 @@ mod's crew module as packed (build/campaign/pack: py -3.14 tools/build.py first)
 emulated Lua (tools/game_lua_env.py): tools/tests/crew_bridge_replay.lua. The old module's memory write is a recorder of what it would write. After
 every step the answer must hold:
   * the gold is the page's (the vectors' treasury) and the old mechanics moved none: the hire and the upkeep are taken once, by the model;
-  * the seats carry what the model has standing (a bay's empty place: the bay or the plain ship), at the boost level of the buildings standing,
-    Malakai at the rail of the model's side and a crew dwarf at the helm; the cargo handed to the battle is the standing cargo building's; the
+  * the seats carry what the model has standing (a bay's empty place: the bay or the plain ship), on the rows of the total the buildings standing
+    give the group (stage 5: build/tree/tree_rows.json crew_config.bonus, the lines added up from the levels in the game's slots), Malakai at the
+    rail of the model's side and a crew dwarf at the helm; each group's ammunition percent handed to the battle is the standing buildings'; the
     harpoon's bundle is on exactly while the harpoon's place is empty; nothing written is stale;
-  * the numbers the panel shows (crew bonuses and ammunition) equal what the battle applies, except the known gaps: the tree's effects the port
-    skips (build/tree/tree_rows.json, port.as = skip: stage 5) and the mod's own sources of the screen's data the battle has not. The gaps are
-    listed with how often each was seen; anything else is a mismatch.
---break NAME breaks the packed crew module on purpose (upkeep_twice, no_sync, no_drop, bay, malakai, old_turn) to show the replay catching it;
+  * the numbers the panel shows (crew bonuses and ammunition) equal what the battle applies: the percents, the ammunition, and the numbers of the
+    projectile of the row each group's seats were written with (the pack's rows: range, reload, damage and armour piercing, spread) against the
+    panel's numbers with its bonus; except the known gaps: the tree's effects the port skips (port.as = skip). The gaps are listed with how often
+    each was seen; anything else is a mismatch.
+--break NAME breaks the packed crew module on purpose (upkeep_twice, no_sync, no_drop, bay, malakai, old_turn; stage 5: no_bonus, the seats keep
+the option's own rows; ammo_all, every group gets the percent of what targets all; drop_variant, one variant's seat rows out of the module's data;
+damage_rule, one variant's projectile with the damage rounded on the shot's whole) to show the replay catching it;
 swap_models swaps the variants of Malakai's rail rows and the helm crew's row in the pack's tables (names kept): his seats are checked by the
 model their rows show (tools/seat_models.py), so that must be caught too; no_rail_weapon takes his rail rows' weapon away in the pack's tables:
 he shoots (the author, 27.11.2026: his own rifle, a table that fires with it in the hands; the helm's crew does not), so that must be caught too.
@@ -19,6 +23,7 @@ Exit 1 on any mismatch.
 """
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -54,6 +59,13 @@ BREAKS = {
     "no_rail_weapon": [],
     # not the module's text: his rail rows get the hero flag back (tools/seat_models.py fire_problems must catch it)
     "rail_hero": [],
+    # stage 5: the seats ignore the bonus (the option's own rows); every group gets only what targets all; a variant's rows gone from the module's data
+    "no_bonus": [("    local b, parts = M.bonus(group), {}", "    local b, parts = {accuracy = 0, range = 0, reload = 0, damage = 0}, {}")],
+    "ammo_all": [("        local v = M.bonus(group).ammo", "        local v = M.bonus('all').ammo")],
+    # not the module's text alone: one reachable total's seat rows leave the module's data (the build would stop; the replay must too)
+    "drop_variant": [],
+    # not the module's text: one variant's projectile carries the damage rounded on the whole (old rule), not per projectile as the panel shows it
+    "damage_rule": [],
     "old_turn": [("            if new_panel() then\n                -- the model's own turn start", "            if false then\n                -- the model's own turn start"),
                  ("    if profile() ~= 'player' or new_panel() then return end      -- the new panel: the model's turn start", "    if profile() ~= 'player' then return end      --"),
                  ("    if new_panel() then return end      -- the new panel's model takes the upkeep", "    if false then return end      -- BROKEN, was: the new panel's model takes the upkeep")],
@@ -61,29 +73,35 @@ BREAKS = {
 
 
 def expectations(tree):
-    """What the tree says the battle has (tools/tree_export.mjs crew_config, the packed crew module's data) and what of the panel it lacks."""
+    """What the tree says the battle has (tools/tree_export.mjs crew_config.bonus: each group's lines and their levels' percents) and what of the
+    panel it lacks (port.as = skip)."""
     prefix = tree["prefix"]
-    name_of = {r["key"]: r["name"] for r in tree["levels"]}
     crew = tree["crew_config"]
-    boost = {g: {"keys": [prefix + s for s in b["buildings"]], "steps": b["steps"]} for g, b in crew["boost"].items()}
-    ammo_mod = {prefix + s: m for s, m in crew["ammo_mod"].items()}
+    bonus = {g: {"lines": [[prefix + s for s in line["keys"]] for line in b["lines"]],
+                 "pct": {prefix + s: pct for line in b["lines"] for s, pct in zip(line["keys"], line["pct"])}} for g, b in crew["bonus"].items()}
     unapplied, skipped = {}, []
     for r in tree["levels"]:
         for e in r["effects"]:
             if e.get("kind") in CREW_KINDS and e["port"]["as"] == "skip":
                 unapplied[f"{r['name']}|{e['kind']}|{e.get('target') or 'all'}"] = True
                 skipped.append((r["name"], e["kind"], e.get("target") or "all", e.get("value"), e["port"].get("why")))
-    battle_mod = {}
-    for g, b in boost.items():
-        for key, step in zip(b["keys"], b["steps"]):
-            if "calibration_area" in step:
-                battle_mod[f"{name_of.get(key, key)}|accuracy|{g}"] = True
-            if "effective_range" in step:
-                battle_mod[f"{name_of.get(key, key)}|range|{g}"] = True
-    for key in ammo_mod:
-        for g in OWNED:
-            battle_mod[f"{name_of.get(key, key)}|ammo|{g}"] = True
-    return {"boost": boost, "ammo_mod": ammo_mod, "unapplied": unapplied, "battle_mod": battle_mod, "owned": {g: True for g in OWNED}}, skipped
+    return {"bonus": bonus, "unapplied": unapplied, "owned": {g: True for g in OWNED}}, skipped
+
+
+def projectile_numbers(tables, stock_projectiles):
+    """{seat row: {range, reload, damage, ap, calib}} of every seat row of ours with a weapon, the numbers of its projectile (the pack's, else the game's)."""
+    stats = {r["key"]: r for r in tables["battle_entity_stats"]}
+    weapons = {r["key"]: r for r in tables["missile_weapons"]}
+    projectiles = {**stock_projectiles, **{r["key"]: r for r in tables["projectiles"]}}
+    out = {}
+    for r in tables["battle_personalities"]:
+        s = stats.get(r.get("battle_entity_stats") or "")
+        w = s and weapons.get(s.get("primary_missile_weapon") or "")
+        p = w and projectiles.get(w["default_projectile"])
+        if p:
+            out[r["key"]] = {"range": p["effective_range"], "reload": round(p["base_reload_time"], 3), "damage": p["damage"], "ap": p["ap_damage"],
+                             "calib": round(p["calibration_area"], 6)}
+    return out
 
 
 def main(argv=None):
@@ -97,6 +115,11 @@ def main(argv=None):
     meta = json.loads((VECTORS / "meta.json").read_text(encoding="utf-8"))
     files, _ = pfh5.read_pack(PACK.read_bytes())
     crew_src = files[CREW].decode("utf-8")
+    if args.broken == "drop_variant":
+        # one reachable total's rows of the riflemen's crossbows leave the module's data (as if the build had not made them)
+        crew_src, n = re.subn(r'\["quarrellers@a105_r105_t95"\] = "[a-z0-9_]+", ', "", crew_src)
+        if not n:
+            sys.exit("--break drop_variant: no quarrellers@a105_r105_t95 rows in the packed crew module")
     if args.broken:
         for old, new in BREAKS[args.broken]:
             if crew_src.count(old) != 1:
@@ -117,6 +140,20 @@ def main(argv=None):
         seat_models.break_rail_hero(tables, rail_rows)
     models = seat_models.seat_models(files, tables)
     X["models"] = {key: {k: m[k] for k in ("variant", "known", "malakai", "wheel", "rifle")} for key, m in models.items() if m}
+    # the numbers of the projectile each seat row carries, and each option's own (its base row on the group's first seat: crew_ui.group_numbers, what
+    # the panel prints, the reload to the tenth)
+    rows = projectile_numbers(tables, {})
+    if args.broken == "damage_rule":
+        for k in [k for k in rows if re.search(r"_d1\d\d$", k)]:
+            rows[k] = dict(rows[k], damage=rows[k]["damage"] + 1)
+    X["rows"] = rows
+    # each option's own numbers as the panel prints them (build/tree/crew_data.json: tools/web_export.py crew_data, crew_ui.group_numbers, the same the
+    # page's build/web/data.json carries): the base the panel puts its bonus on
+    crew_data = json.loads((REPO / "build" / "tree" / "crew_data.json").read_text(encoding="utf-8"))
+    X["base"] = {g: {k: {"range": o["numbers"]["range"], "reload": o["numbers"]["reload"], "damage": o["numbers"]["damage"], "ap": o["numbers"]["ap"],
+                         "calib": o["numbers"]["spread"]}
+                     for k, o in spec["options"].items() if (o.get("numbers") or {}).get("spread") is not None}
+                 for g, spec in crew_data["groups"].items()}
     # he shoots at the rail, the helm's crew does not: the rows the replay below writes to his seats and the helm
     fire = seat_models.fire_problems(tables, {"rows": dict(zip(rail["seats"], rail_rows)), "helm_crew": rail["helm_crew"]}, models, rail["weapon"]["key"])
 

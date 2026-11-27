@@ -185,11 +185,23 @@ local function attach(unit)
     -- The seats tell the groups, the weapon of each man the option. Weapon effects scale the start values as they scale the stock pool.
     local scale = primary[1] / CONFIG.primary_base
     if scale < 0.1 or scale > 10 then error('primary pool ' .. tostring(primary[1]) .. ' for a base of ' .. CONFIG.primary_base) end
-    -- The cargo chain of the campaign: its level comes through the game's registry (src/tww3_mtb_crew.lua). Nothing there: as it is.
+    -- The campaign's buildings: each group's ammunition percent comes through the game's registry (src/tww3_mtb_crew.lua ammo_pct: 'pct;bombs=130,rifles=130',
+    -- the tree's effects of the standing buildings added up per group, stage 5; a group not named: 0). Without a string of that head (a campaign module
+    -- of before, an empty registry), the old multiplier of the cargo for every group. Nothing there either: as it is.
     local ok_mod, saved_mod = pcall(function() return tonumber(core:svr_load_string(CONFIG.ammo_mod_key)) end)
     local cargo = ok_mod and saved_mod or 1
     if cargo < 1 or cargo > 3 then cargo = 1 end
     M.cargo = cargo
+    local pcts = nil
+    local ok_pct, pct_text = pcall(function() return core:svr_load_string(CONFIG.ammo_pct_key) end)
+    if ok_pct and type(pct_text) == 'string' and CONFIG.ammo_pct_key and string.match(pct_text, '^pct;') ~= nil then
+        pcts = {}
+        for g, v in string.gmatch(pct_text, '([%w_]+)=(%-?%d+)') do
+            local n = tonumber(v)
+            if n and n > -100 and n <= 1000 then pcts[g] = n end
+        end
+    end
+    M.pcts = pcts
     -- a test session's seats (see the head): any of our weapons may stand there, counted in its own group
     local probe = {}
     local ok_probe, probe_text = pcall(function() return core:svr_load_string('mtb_ammo_probe_seats') end)
@@ -215,10 +227,12 @@ local function attach(unit)
             local group = found_groups[known.group]
             if group and group.option ~= known.option then error('two options in ' .. known.group) end
             if not group then
-                -- cargo false: not the barge's hold (Malakai's own rifle); the game's effects on the unit (scale) reach every group
-                local mult = known.spec.cargo == false and 1 or cargo
+                -- cargo false: not the barge's buildings (Malakai's own rifle); the game's effects on the unit (scale) reach every group
+                local pct
+                if known.spec.cargo == false then pct = 0
+                elseif pcts then pct = pcts[known.group] or 0
+                else pct = math.floor((cargo - 1) * 100 + 0.5) end
                 -- the panel's rule (web/js/crew_model.mjs crewAmmo): the bonus in whole per cent, half up on whole numbers (27.11.2026)
-                local pct = math.floor((mult - 1) * 100 + 0.5)
                 local ammo = math.max(1, math.floor(known.spec.ammo * scale * (100 + pct) / 100 + 0.5))
                 group = {option = known.option, ammo = ammo, start = ammo, shots = 0, rows = {}, after_dry = 0}
                 for _, row_spec in ipairs(known.spec.rows) do
@@ -243,7 +257,7 @@ local function attach(unit)
     write_primary_total()
     M.status = 'running'
     local parts = {}
-    for key, group in pairs(groups) do parts[#parts + 1] = key .. '=' .. group.option .. ':' .. group.ammo end
+    for key, group in pairs(groups) do parts[#parts + 1] = key .. '=' .. group.option .. ':' .. group.ammo .. ((pcts and pcts[key]) and ('+' .. pcts[key] .. '%') or '') end
     table.sort(parts)
     log('running, ' .. table.concat(parts, ' ') .. ' scale ' .. string.format('%.2f', scale) .. ' cargo ' .. string.format('%.2f', cargo))
 end

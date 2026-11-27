@@ -305,6 +305,17 @@ def lua_syntax(files):
     return len(paths)
 
 
+def crew_lua_seats(crew_lua):
+    """{seat: {option[@code]: row}} of the packed crew module's data (tools/crew_options.py to_lua: ["seats"] = {["ap_..."] = {["key"] = "row", ...}, ...})."""
+    out = {}
+    block = crew_lua[crew_lua.index('["seats"] = {') + len('["seats"] = {'):]
+    for m in re.finditer(r'\["(ap_[a-z0-9_]+)"\] = \{((?:\["[^"]+"\] = "[^"]+"(?:, )?)*)\}', block):
+        if m.group(1) in out:
+            break
+        out[m.group(1)] = dict(re.findall(r'\["([^"]+)"\] = "([^"]+)"', m.group(2)))
+    return out
+
+
 def main(argv=None):
     global CONFIG
     ap = argparse.ArgumentParser()
@@ -312,10 +323,11 @@ def main(argv=None):
     ap.add_argument("--rows", default=str(tree_port.ROWS))
     ap.add_argument("--vectors", action="store_true", help="also the page's vectors on the pack's Lua (node tools/tests/vectors_export.mjs, py -3.10 tools/lua_vectors.py; about 3 min) and the "
                     "screen's drawing (node tools/tests/ui_dump_export.mjs, py -3.10 tools/ui_layout_check.py; about 2 min more)")
-    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon", "rail_hero"], default=None,
+    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon", "rail_hero", "drop_variant"], default=None,
                     help="swap_models: Malakai's rail rows and the helm's crew row swap their variants (names kept), to show the model check catching it; "
                          "no_rail_weapon: his rail rows lose their weapon, to show the fire check catching it; rail_hero: his rail rows get the hero flag "
-                         "back (run 20261128-004857: with it his row stood at the rail, without it his body aimed), to show the flag check catching it")
+                         "back (run 20261128-004857: with it his row stood at the rail, without it his body aimed), to show the flag check catching it; "
+                         "drop_variant: one generated variant of the crew's bonuses (stage 5) leaves the pack's seat rows, to show the variant check catching it")
     args = ap.parse_args(argv)
     files, _ = pfh5.read_pack(Path(args.pack).read_bytes())
     tree_rows = json.loads(Path(args.rows).read_text(encoding="utf-8"))
@@ -332,6 +344,10 @@ def main(argv=None):
         seat_models.break_rail_weapon(t, [f"mtb_bp_malakai_rail_{side}" for side in CONFIG["malakai_at_rail"]["seats"]])
     if args.broken == "rail_hero":
         seat_models.break_rail_hero(t, [f"mtb_bp_malakai_rail_{side}" for side in CONFIG["malakai_at_rail"]["seats"]])
+    if args.broken == "drop_variant":
+        victim = next(r["key"] for r in t["battle_personalities"] if re.search(r"_a1\d\d_r1\d\d_t\d+$", r["key"]))
+        t["battle_personalities"] = [r for r in t["battle_personalities"] if r["key"] != victim]
+        print(f"--break drop_variant: {victim} taken out of the pack's rows")
     stock = build.game_tables()
     loc = loc_read(files[f"text{SEP}db{SEP}tww3_mtb.loc"])
     # 0. the author's tree
@@ -422,31 +438,53 @@ def main(argv=None):
                 fail(f"{name}: weapon {w} not found")
             if w and weapons[w]["default_projectile"] not in projectiles:
                 fail(f"{w}: projectile not found")
-    # boost numbers: the guns' range is the stock number x 1.1, x 1.2
-    for group, spec in CONFIG["groups"].items():
-        boost = spec.get("boost")
-        if not boost:
+    # 4a. the crew's bonuses (stage 5, docs/design/port-to-game.md): every total the tree's lines reach for a group (crew_config.bonus, recounted here) has,
+    # for every armed option of the group, a seat row on every seat in the pack AND in the crew module's data, whose projectile carries the option's
+    # own numbers with that total by the panel's rules (crew_options.variant_numbers: range and damage whole, reload on tenths, half up; spread x (100 -
+    # accuracy) / 100); the rows of no total are not there
+    crew_seats = crew_lua_seats(crew_lua)
+    variants_checked = 0
+    for group, b in (CONFIG.get("bonus") or {}).items():
+        spec = CONFIG["groups"].get(group)
+        if not spec:
             continue
+        reach = crew_options.reachable_variants(b)
         for key, opt in spec["options"].items():
-            if opt.get("disabled") or opt.get("empty") or opt.get("cover") or (opt.get("ui") or {}).get("hidden") or opt.get("rings_only"):
+            if opt.get("disabled") or opt.get("empty") or opt.get("cover") or (opt.get("ui") or {}).get("hidden") or opt.get("rings_only") or opt.get("ability"):
                 continue
             first_seat = spec["seats"][0].removeprefix("ap_")
             base_row = pers.get(f"mtb_bp_{key}_{first_seat}")
-            if not base_row:
-                fail(f"{group}/{key}: no base row")
+            if not base_row or not base_row.get("battle_entity_stats"):
                 continue
             base_p = projectiles[weapons[stats[base_row["battle_entity_stats"]]["primary_missile_weapon"]]["default_projectile"]]
-            for level, step in enumerate(boost["steps"], 1):
-                row = pers.get(f"mtb_bp_{key}_{first_seat}_b{level}")
-                if not row:
-                    fail(f"{group}/{key}: no row of level {level}")
-                    continue
-                p = projectiles[weapons[stats[row["battle_entity_stats"]]["primary_missile_weapon"]]["default_projectile"]]
-                for field, mult in step.items():
-                    if abs(p[field] - base_p[field] * mult) > max(0.51, abs(base_p[field]) * 0.001) and field == "effective_range":
-                        fail(f"{key} level {level}: {field} {p[field]} of {base_p[field]} x {mult}")
-                    if field != "effective_range" and abs(p[field] - base_p[field] * mult) > 0.001 * max(1, abs(base_p[field])):
-                        fail(f"{key} level {level}: {field} {p[field]} of {base_p[field]} x {mult}")
+            for code, totals in sorted(reach.items()):
+                want = crew_options.variant_numbers(base_p, totals)
+                for seat in spec["seats"]:
+                    name = f"mtb_bp_{key}_{seat.removeprefix('ap_')}_{code}"
+                    row = pers.get(name)
+                    if not row:
+                        fail(f"{group}/{key}: no seat row {name} for the reachable total {code}")
+                        continue
+                    if crew_seats.get(seat, {}).get(f"{key}@{code}") != name:
+                        fail(f"{group}/{key}: the crew module does not point {seat} at {name} for {code} ({crew_seats.get(seat, {}).get(f'{key}@{code}')})")
+                    p = projectiles[weapons[stats[row["battle_entity_stats"]]["primary_missile_weapon"]]["default_projectile"]]
+                    for field, v in want.items():
+                        if abs(p[field] - v) > 1e-6 * max(1, abs(v)):
+                            fail(f"{name}: {field} {p[field]}, the panel's rule {v} (of {base_p[field]}, {code})")
+                    for field in ("effective_range", "base_reload_time", "damage", "ap_damage", "calibration_area"):
+                        if field not in want and p[field] != base_p[field]:
+                            fail(f"{name}: {field} {p[field]} changed, {code} does not change it")
+                    variants_checked += 1
+        # (by the group's own seats: an option key like «stock» is in several groups)
+        for k in pers:
+            for o in spec["options"]:
+                for seat in spec["seats"]:
+                    head = f"mtb_bp_{o}_{seat.removeprefix('ap_')}_"
+                    code = k[len(head):] if k.startswith(head) else None
+                    if code and re.fullmatch(r"[artd]\d+(?:_[artd]\d+)*", code) and code not in reach:
+                        fail(f"{group}/{o}: {k}, a seat row of a total no buildings reach")
+    if CONFIG.get("bonus") and not variants_checked:
+        fail("the crew's bonuses: no seat row of a total checked")
     # 4b. the new panel's Malakai at the rail (data/crew_options.json malakai_at_rail; docs/design/port-to-game.md 8.6): his seat rows (his own model,
     # his own rifle firing: 27.11.2026), the helm's crew row (no weapon), the data in the crew module; the riflemen's ammo for the seats that shoot (per_seat x ammo_rule.seats, 11)
     rail = CONFIG.get("malakai_at_rail")

@@ -799,56 +799,66 @@ export function gameData(design, data) {
     return {...data, hull: [], chains, hull_tiers, tree_rows: rows, key_of: keyOf};
 }
 
-// ---- what the battle applies of the crew's effects (the port's rule, tools/tree_export.mjs port.as; docs/design/port-to-game.md 8.6) ----
+// ---- what the battle applies of the crew's effects (the port's rule, tools/tree_export.mjs port.as; docs/design/port-to-game.md 8.6, stage 5) ----
 const CREW_EFFECT_KINDS = ['ammo', 'accuracy', 'range', 'reload', 'damage'];
-// The boosts: an accuracy or range of one group that comes from one line only, levels in order, never taken back on a higher level (the group's own
-// projectile rows per level). lines: [{ids: [node ids, first level first], first}] (gameData's chains). -> {boostOf: {group: {line, levels, steps}},
-// boostSkip: Set of 'node|kind|group' that cannot be a boost}
+// the kinds that live in the group's projectile (its own rows per total: tools/crew_options.py variant_rows) and their letter in a variant's code
+export const CREW_WEAPON_KINDS = ['accuracy', 'range', 'reload', 'damage'];
+export const VARIANT_LETTER = {accuracy: 'a', range: 'r', reload: 't', damage: 'd'};
+// the most variants of one group's projectile rows the build makes (each is a projectile, a weapon, a stats row and a seat row a seat, for every
+// armed kind of the group): more stops the build and says so
+export const VARIANT_CAP = 64;
+// A variant's code: the totals of the weapon's kinds, a letter and 100 + the percent each, the kinds the buildings leave at 0 left out
+// ({accuracy: 10, range: 15, reload: -13, damage: 8} -> 'a110_r115_t87_d108'); '' with none: the group's own rows. src/tww3_mtb_crew.lua boost_code
+// makes the same from the same sums.
+export const variantCode = t => CREW_WEAPON_KINDS.filter(k => t[k]).map(k => VARIANT_LETTER[k] + (100 + t[k])).join('_');
+// The crew's bonuses as the battle carries them. For each group (and 'all': what targets every group): the lines whose levels carry a crew effect
+// for it (its own target or 'all'), each level's percents for it (the level's full set: a line acts by the level that stands, as the panel's
+// crewSources reads it), and every total of the weapon's kinds the lines reach together (one level or none of each line: a superset of what the
+// requirements let stand): the variants of the group's projectile rows. The ammunition's percent goes to the battle as a number (src/tww3_mtb_ammo.lua).
+// lines: [{ids: [node ids, first level first], first}] (gameData's chains). -> {boostOf: {group: {lines: [{first, ids, pct: [{kind: value}]}],
+// variants: [{code, accuracy, range, reload, damage}], tuples}}, tooMany: {group: number of variants}}
 export function crewBoosts(design, lines, groupKeys) {
     const fullOf = Object.fromEntries(design.nodes.map(n => [n.id, resolve(design, n.id).full]));
-    const lineAt = {};
-    for (const l of lines) l.ids.forEach((id, i) => { lineAt[id] = {line: l, level: i}; });
-    const boostOf = {}, boostSkip = new Set();
-    for (const g of groupKeys) {
-        const kinds = {};
-        for (const kind of ['accuracy', 'range']) {
-            const carriers = design.nodes.filter(n => fullOf[n.id].effects.some(x => x.e.kind === kind && x.e.target === g));
-            if (!carriers.length) continue;
-            const ls = new Set(carriers.map(n => lineAt[n.id].line.first));
-            const line = ls.size === 1 ? lineAt[carriers[0].id].line : null;
-            // from its first carrier up, every level of the line carries it (a level that takes it back cannot: the built list keeps the lower level)
-            const ok = line && (() => { const i0 = line.ids.findIndex(id => carriers.some(c => c.id === id)); return line.ids.slice(i0).every(id => carriers.some(c => c.id === id)); })();
-            if (ok) kinds[kind] = line; else carriers.forEach(n => boostSkip.add(`${n.id}|${kind}|${g}`));
-        }
-        const ks = Object.keys(kinds);
-        if (!ks.length) continue;
-        const line = kinds[ks[0]];
-        for (const k of ks.slice(1)) if (kinds[k] !== line) { design.nodes.forEach(n => boostSkip.add(`${n.id}|${k}|${g}`)); delete kinds[k]; }
-        const ids = line.ids.filter(id => Object.keys(kinds).some(k => fullOf[id].effects.some(x => x.e.kind === k && x.e.target === g)));
-        boostOf[g] = {line: line.first, levels: ids, steps: ids.map(id => {
-            const step = {};
+    const boostOf = {}, tooMany = {};
+    for (const g of [...groupKeys, 'all']) {
+        const pctOf = id => {
+            const p = {};
             for (const x of fullOf[id].effects) {
-                if (x.e.target !== g || !kinds[x.e.kind]) continue;
-                if (x.e.kind === 'accuracy') step.calibration_area = Math.round((1 - x.e.value / 100) * 1e6) / 1e6;
-                if (x.e.kind === 'range') step.effective_range = Math.round((1 + x.e.value / 100) * 1e6) / 1e6;
+                const t = x.e.target || 'all';
+                if (!CREW_EFFECT_KINDS.includes(x.e.kind) || !(t === g || t === 'all')) continue;
+                p[x.e.kind] = (p[x.e.kind] || 0) + (Number(x.e.value) || 0);
             }
-            return step;
-        })};
+            for (const k of Object.keys(p)) if (!p[k]) delete p[k];
+            return p;
+        };
+        const own = lines.map(l => ({first: l.first, ids: l.ids, pct: l.ids.map(pctOf)})).filter(l => l.pct.some(p => Object.keys(p).length));
+        if (!own.length) continue;
+        let tuples = 1;
+        for (const l of own) tuples *= l.ids.length + 1;
+        const variants = {};
+        if (tuples <= 100000) {
+            const walk = (i, t) => {
+                if (i === own.length) { const code = variantCode(t); if (code && !variants[code]) variants[code] = {code, ...Object.fromEntries(CREW_WEAPON_KINDS.map(k => [k, t[k] || 0]))}; return; }
+                walk(i + 1, t);
+                for (const p of own[i].pct) { const n = {...t}; for (const k of CREW_WEAPON_KINDS) if (p[k]) n[k] = (n[k] || 0) + p[k]; walk(i + 1, n); }
+            };
+            walk(0, {});
+        }
+        const list = Object.values(variants).sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+        if (tuples > 100000 || list.length > VARIANT_CAP) tooMany[g] = tuples > 100000 ? Infinity : list.length;
+        boostOf[g] = {lines: own, variants: list, tuples};
     }
-    return {boostOf, boostSkip};
+    return {boostOf, tooMany};
 }
-// What a crew's effect of level `id` becomes in the game: {as: 'ammo_mod', mult} (one multiplier for all groups), {as: 'boost', group, step},
-// {as: 'skip', why: 'ammo_group' | 'crew_lines' | its kind (reload, damage)}: not in the battle until stage 5; {as: null}: not a crew's effect
-export function crewPort(e, id, {boostOf, boostSkip}) {
+// What a crew's effect of level `id` becomes in the game: {as: 'ammo', group} (the group's percent of ammunition, src/tww3_mtb_ammo.lua), {as: 'boost',
+// group, kind} (the group's projectile rows of the total its standing buildings give), {as: 'skip', why: 'crew_lines'}: more totals than the build makes
+// (VARIANT_CAP), the panel marks it «в бою пока не действует»; {as: null}: not a crew's effect
+export function crewPort(e, id, {tooMany}) {
     if (!e || !CREW_EFFECT_KINDS.includes(e.kind)) return {as: null};
     const target = e.target || 'all';
-    if (e.kind === 'ammo') return target === 'all' ? {as: 'ammo_mod', mult: Math.round((1 + (Number(e.value) || 0) / 100) * 1e6) / 1e6} : {as: 'skip', why: 'ammo_group'};
-    if (e.kind === 'accuracy' || e.kind === 'range') {
-        const b = boostOf[target];
-        return b && b.levels.includes(id) && !boostSkip.has(`${id}|${e.kind}|${target}`) && b.steps[b.levels.indexOf(id)][e.kind === 'accuracy' ? 'calibration_area' : 'effective_range'] !== undefined
-            ? {as: 'boost', group: target, step: b.levels.indexOf(id) + 1} : {as: 'skip', why: 'crew_lines'};
-    }
-    return {as: 'skip', why: e.kind};
+    if (e.kind === 'ammo') return {as: 'ammo', group: target, pct: Number(e.value) || 0};
+    const over = target === 'all' ? Object.keys(tooMany).length > 0 : !!tooMany[target];
+    return over ? {as: 'skip', why: 'crew_lines'} : {as: 'boost', group: target, kind: e.kind};
 }
 
 // ---- lines of levels: a node continues its previous level (prev), the game's chain of levels ----

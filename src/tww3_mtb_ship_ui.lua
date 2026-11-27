@@ -799,10 +799,14 @@ function UI.make_panel(env)
                 end
             end
             if info.rows.damage and not ab then
+                -- one projectile's damage with the bonus as the battle's row carries it (CM.apply_damage), times projectiles and volley
                 local b = bonus.damage
-                local d0 = (n.damage + n.ap) * n.shots * n.volley
                 local pct = b and b.battle or 0
-                info.rows.damage.value:SetStateText(colour('damage', pct, num((pct ~= 0) and CM.apply_pct(d0, pct, 'damage') or d0)))
+                local d, a = n.damage, n.ap
+                if pct ~= 0 then d, a = CM.apply_damage(n.damage, n.ap, pct) end
+                local k = n.shots * n.volley
+                info.rows.damage.value:SetStateText(colour('damage', pct, num((d + a) * k)))
+                if info.rows.ap then info.rows.ap.value:SetStateText(colour('damage', pct, num(a * k))) end
             end
             -- a line a kind: the total of its sources; none applied in battle yet: grey, «— в бою пока не действует»; some: what the battle uses beside it
             local function signedPct(v) return (v > 0 and '+' or (v < 0 and '-' or '')) .. fxnum(abs(v)) .. '%' end

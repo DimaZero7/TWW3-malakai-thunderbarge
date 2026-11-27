@@ -9,6 +9,8 @@
                      the new airship panel opened and exercised in the game (tools/tests/ship_session.py), the same checks and machinery
   py -3.14 tools/crew_cycle.py session crew_hire [--dry-run] [--small] [--limit N] [--stash-user-pack] [--break swap_models|panel_stays|event_stays|stale_blocker|no_rail_weapon|tab_back] [--human-flag-ours]
                      the new panel's hire in the game (tools/tests/crew_hire_session.py); --break: the dry run on a mod broken on purpose, it must fail
+  py -3.14 tools/crew_cycle.py session crew_places [--dry-run] [--small] [--limit N] [--stash-user-pack] [--option kinds=a|b|c|d|e] [--break place_stock|no_place_weapon|hull_stuck] [--human-flag-ours]
+                     the panel's other places (guns, bombs, cupolas, harpoon; deck, pub) in the game (tools/tests/crew_places_session.py)
   --igpu             the lowest settings instead of what the session asks: the RTX is out of the machine
   --scale N          all time limits of the session times N, for a slow GPU
   --limit-scale N    only the hard limit of the session times N; fights stay as long as in earlier runs, so kills compare
@@ -407,6 +409,13 @@ class Session:
             o = spec["order_side"]
             self.log("order side", self.plain(f"_G.mtb_order_side = {{side = '{o['side']}', dist = {float(o['dist'])}}}; return 1", 5)["result"])
         self.log("fight", self.lua((TESTS / "crew_fight.lua").read_text(encoding="utf-8"), 10)["result"])
+        # prelude: battle helpers of a session (tools/tests/*.lua, crew_lib first), then its setup line (tools/tests/crew_places_session.py: the
+        # enemy held still, the places' order); order_code: the order given every 5 s instead of C.order() (default)
+        for name in spec.get("prelude") or []:
+            self.log("prelude", name, self.lua((TESTS / name).read_text(encoding="utf-8"), 10)["result"])
+        if spec.get("prelude_code"):
+            self.log("prelude code", self.lua(spec["prelude_code"], 10)["result"])
+        order_code = spec.get("order_code") or "C.order()"
         if "abilities" in spec:     # the unit's abilities, as the battle has them: is the harpoon there
             read = str(self.plain((TESTS / "battle_read.lua").read_text(encoding="utf-8"), 15)["result"])
             result["harpoon"] = "spear_of_grungni" in read
@@ -433,6 +442,11 @@ class Session:
         # (SHOT_WATCH), the driver sees it within half a second and shoots the seat's frames in a burst, then speed 3 and the next seat
         pending = {f["seat"]: f for f in spec.get("shot_frames") or []}
         result["shot_frames"] = {}
+        # groups_watch: each ammunition group's first counted shot and the distance then; harpoon: {key, after_fire, max_range, frames} the ability
+        # once by the controller (tools/tests/places_fight.lua P.harpoon); until_code: Lua answering «done …» once the session's fight is over
+        # (the places: every group of the plan fired, the harpoon out), then after_fire seconds more; the shot frames still go on their own
+        group_first, harpoon, harpoon_out = {}, spec.get("harpoon"), {}
+        until_code, until_at = spec.get("until_code"), None
         if pending:
             self.log("shot watch", self.plain(SHOT_WATCH.replace("@SEATS@", ",".join(pending)), 8)["result"])
         next_stats = 0
@@ -458,8 +472,56 @@ class Session:
             else:
                 time.sleep(5)
             next_stats = time.time() + 5
-            r = self.lua("C.order(); return C.stats()", 8)
+            r = self.lua(f"local o = {order_code}; return C.stats() .. ' order=' .. tostring(o):gsub(' ', '_')", 8)
             stats.append(str(r["result"]))
+            m0 = re.search(r"near=(\d+)", str(r["result"]))
+            if spec.get("groups_watch"):
+                # every ammunition group's count, poll by poll: the first poll a group's count is above 0 names the distance to the nearest
+                # enemy then (the range it fired at, within 5 s)
+                g = str(self.plain("local r = tww3_mtb_ammo and tww3_mtb_ammo.read() or {}; local t = {}; for k, x in pairs(r) do t[#t + 1] = k .. '=' .. "
+                                   "tostring(x.shots) end; return table.concat(t, ',')", 8)["result"])
+                stats[-1] += " groups=" + g
+                for k, n in re.findall(r"(\w+)=(\d+)", g):
+                    if int(n) > 0 and k not in group_first:
+                        group_first[k] = {"real_s": round(time.time() - started), "near": int(m0.group(1)) if m0 else None, "shots": int(n)}
+                        self.log("group fired first", k, group_first[k])
+            if harpoon and not harpoon_out.get("fired") and fired_at and time.time() - fired_at >= harpoon.get("after_fire", 5):
+                # the harpoon: the unit's ability by its controller, as the player's click on it gives it, once, on the nearest enemy within its range
+                h = str(self.lua(f"return _G.mtb_places.harpoon({float(harpoon.get('max_range', 290))})", 8)["result"])
+                harpoon_out.setdefault("tries", []).append(h)
+                if h.startswith("fired"):
+                    harpoon_out["fired"] = h
+                    harpoon_out["real_s"] = round(time.time() - started)
+                    self.lua("bm:modify_battle_speed(0.1); return 1", 8)
+                    try:
+                        for name in harpoon.get("frames") or []:
+                            cam = next(c for c in SPEC["cameras"] if c["name"] == name)
+                            self.lua(f'return C.camera({cam["f"]},{cam["r"]},{cam["u"]},{cam["tf"]},{cam["tr"]},{cam["tu"]},{cam["fov"]})', 10)
+                            time.sleep(harpoon.get("settle", 0.8))
+                            self.shot(f"{label}_harpoon_{name}")
+                            for k in range(2, harpoon.get("burst", 3) + 1):
+                                time.sleep(0.4)
+                                self.shot(f"{label}_harpoon_{name}_burst{k}")
+                    finally:
+                        self.lua("bm:modify_battle_speed(3); return 1", 8)
+                    time.sleep(4)
+                    harpoon_out["after"] = str(self.lua("return _G.mtb_places.harpoon_after()", 8)["result"])
+                    if "can after true" in harpoon_out["after"]:
+                        # the unit-targeted call took no effect (the ability may be aimed at the ground): once more at the target's position
+                        h2 = str(self.lua(f"return _G.mtb_places.harpoon({float(harpoon.get('max_range', 290))}, true)", 8)["result"])
+                        harpoon_out["ground"] = h2
+                        if h2.startswith("fired"):
+                            time.sleep(1.0)
+                            self.shot(f"{label}_harpoon_ground")
+                            time.sleep(3)
+                            harpoon_out["after_ground"] = str(self.lua("return _G.mtb_places.harpoon_after()", 8)["result"])
+                    self.log("harpoon", harpoon_out)
+            if until_code:
+                u = str(self.lua(f"return {until_code}", 8)["result"])
+                stats[-1] += " until=" + u.replace(" ", "_")
+                if u.startswith("done") and until_at is None:
+                    until_at = time.time()
+                    self.log("until done", u, "at", round(until_at - started), "s")
             if spec.get("seat_report"):     # when each seat fired, poll by poll
                 stats[-1] += " seats=" + str(self.plain("return tww3_mtb_ammo and tww3_mtb_ammo.seat_report and tww3_mtb_ammo.seat_report() or '-'", 8)["result"]).replace(" ", ",")
             m = re.search(r"near=(\d+).*pct=([\d.]+) kills=(\d+)", str(r["result"]))
@@ -503,14 +565,15 @@ class Session:
                         self.shot(f"{label}_firing_{name}")
                     self.lua("bm:modify_battle_speed(3); return 1", 8)
                     result["fire_shots"] = [f"{label}_firing_{n}" for n in spec["fire_shots"]]
-            done_at = group_at if group else fired_at
-            if spec.get("shot_frames") and not pending and not spec.get("fire_window"):
+            done_at = until_at if until_code else (group_at if group else fired_at)
+            if spec.get("shot_frames") and not pending and not spec.get("fire_window") and not until_code:
                 break
             # fire_window: a fixed time of fire after the crew's first (the rail probe: every seat gets the same chance), not until a group's shot
             if spec.get("fire_window"):
                 if fired_at and time.time() - fired_at > scaled(spec["fire_window"]):
                     break
-            elif done_at and time.time() - done_at > extra:
+            elif done_at and time.time() - done_at > extra and (not until_code or not pending or time.time() - done_at > scaled(45)):
+                # until_code: the watched seats still waiting for their own shot get up to 45 s more (the frames at a shot, not at the end)
                 break
             if m and spec.get("stop_near") and int(m.group(1)) <= spec["stop_near"] and time.time() - started > scaled(60):
                 break
@@ -541,6 +604,13 @@ class Session:
             result.update(near=last.group(1), ammo=float(last.group(2)), kills=int(last.group(3)), hp=last.group(4))
         result["min_near"] = min((int(x) for s in stats for x in re.findall(r"near=(\d+)", s)), default=None)
         result["fired"] = fired_at is not None
+        if spec.get("groups_watch"):
+            result["group_first"] = group_first
+        if harpoon:
+            result["harpoon_use"] = harpoon_out
+        if until_code:
+            result["until_done_after"] = round(until_at - started) if until_at else None
+            result["until_last"] = str(self.lua(f"return {until_code}", 8)["result"])
         if watch_group:
             result["group_shots"] = {watch_group: group_shots}
             result["group_fired_after"] = round(group_at - started) if group_at else None
@@ -576,6 +646,8 @@ class Session:
             if spec.get("hold"):
                 self.hold(spec["hold"])
             self.lua("bm:modify_battle_speed(1); return 1", 8)
+        if spec.get("end_code"):        # the session's own end of the fight (tools/tests/crew_places_session.py: the held enemy released)
+            self.log("end code", self.lua(spec["end_code"], 10)["result"])
         self.log(self.script("battle_kill_enemy.lua")["result"])
         for attempt in range(round(scaled(25))):
             if self.visible("button_dismiss_results") != "-":
@@ -1210,10 +1282,24 @@ def main():
     SCALE, LIMIT_SCALE, IGPU, MINIMIZED, EXTRA_SETTINGS = args.scale, args.limit_scale, args.igpu, args.minimized, args.set
     SKIP_INTRO, rest = skip_intro_option(args.option)
     skip = ["--option", f"skip_intro={int(SKIP_INTRO)}"]
-    if rest and not (args.what == "session" and args.name in ("ship_panel", "crew_hire")):
-        raise SystemExit(f"--option {rest}: only skip_intro outside the sessions ship_panel and crew_hire")
+    if rest and not (args.what == "session" and args.name in ("ship_panel", "crew_hire", "crew_places")):
+        raise SystemExit(f"--option {rest}: only skip_intro outside the sessions ship_panel, crew_hire and crew_places")
     if rest and args.name == "crew_hire" and any(not o.startswith("rail_probe=") for o in rest):
         raise SystemExit(f"--option {rest}: the session crew_hire takes skip_intro and rail_probe only")
+    if rest and args.name == "crew_places" and any(not o.startswith("kinds=") for o in rest):
+        raise SystemExit(f"--option {rest}: the session crew_places takes skip_intro and kinds only")
+    if args.what == "session" and args.name == "crew_places":
+        # the panel's other crew places in the game (tools/tests/crew_places_session.py): crew_hire's machinery, one kind set a launch
+        sys.path.insert(0, str(TESTS))
+        import crew_places_session
+        extra = (["--dry-run"] if args.dry_run else []) + (["--small"] if args.small else []) + (["--stash-user-pack"] if args.stash_user_pack else []) + (["--human-flag-ours"] if args.human_flag_ours else [])
+        if args.limit:
+            extra += ["--limit", str(args.limit)]
+        if args.broken:
+            extra += ["--break", args.broken]
+        for o in rest:      # kinds=a|b|c|d|e (tools/tests/crew_places_session.py KIND_SETS)
+            extra += ["--option", o]
+        return crew_places_session.main(extra + skip)
     if args.what == "session" and args.name == "port_probe":
         sys.path.insert(0, str(TESTS))
         import port_probe

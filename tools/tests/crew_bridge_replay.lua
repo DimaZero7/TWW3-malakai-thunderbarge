@@ -2,15 +2,18 @@
 -- scenarios (build/vectors) run on the screen's model (src/tww3_mtb_ship.lua over the page's fake game, tools/tests/fake_game.lua) AND on the old
 -- mod's crew module as packed (script/campaign/mod/tww3_mtb_crew.lua) with NEW_SHIP_PANEL on, in one fake campaign: the same saved values, the
 -- game's events in the game's order to the old module (the completions before FactionTurnStart), the model's in the adapter's order. The old
--- module's write into memory (apply) is replaced by a recorder of what it would write: the seat plan, the choice, the cargo, Malakai's seat.
--- After every step R.check says where the seats, the harpoon's bundle, the cargo or the gold differ from what the model has standing, and
--- where the numbers the panel shows for a crew differ from those the battle applies beyond the known gaps (X.unapplied).
+-- module's write into memory (apply) is replaced by a recorder of what it would write: the seat plan, the choice, the ammunition, Malakai's seat.
+-- After every step R.check says where the seats, the harpoon's bundle, the ammunition or the gold differ from what the model has standing, and
+-- where the numbers the panel shows for a crew differ from those the battle applies beyond the known gaps (X.unapplied): the percents (the
+-- tree's lines added up from the levels standing in the game's slots), the ammunition each group gets, and the numbers of the projectile row the
+-- written seat carries (range, reload, damage and armour piercing, accuracy's spread) against the panel's own numbers with its bonus.
 --
 --   local R = <this>(Ship, CM, Fake, VR, crew_source, load_crew, X)
 --     VR           tools/tests/vectors_replay.lua made over the same modules (its actions are reused as they are)
 --     load_crew    function(source) running the crew module's chunk in its own environment (tools/game_lua_env.py load_mod)
---     X            the expectations of the tree (tools/crew_bridge_offline.py): boost {group = {keys, steps}}, ammo_mod {key = mult},
---                  malakai {seats, rows, helm_seat, helm_crew}, unapplied {"name|kind|target" = true}, battle_mod {"name|kind|group" = true}
+--     X            the expectations of the tree (tools/crew_bridge_offline.py): bonus {group = {lines = {{key...}}, pct = {key = {kind = v}}}},
+--                  rows {seat row = {range, reload, damage, ap, calib}} and base {group = {option = the same}} of the pack, malakai {seats, rows,
+--                  helm_seat, helm_crew}, unapplied {"name|kind|target" = true}
 --   R.world(config, sim) -> w;  R.apply(w, action) -> answer;  R.check(w, expected) -> {problem lines};  R.gaps() -> {line = count}
 
 return function(Ship, CM, Fake, VR, CREW, load_crew, X)
@@ -119,10 +122,11 @@ return function(Ship, CM, Fake, VR, CREW, load_crew, X)
         w.C = C
         -- the recording stub of the old application: what write_seats would point the seats at, and the cargo it hands to the battle
         C.apply = function()
-            local rec = {choice = C.get(), plan = C.seat_plan(), cargo = C.ammo_mod(), malakai = C.malakai_seat(), step = w.step}
+            local rec = {choice = C.get(), plan = C.seat_plan(), cargo = C.ammo_mod(), ammo = C.ammo_pct(), malakai = C.malakai_seat(), step = w.step}
             push(w.applies, rec)
             w.last = rec
             W.svr.mtb_crew_ammo_mod = tostring(rec.cargo)
+            W.svr.mtb_crew_ammo_pct = 'pct;' .. rec.ammo
             C.status = 'applied'
             return true
         end
@@ -174,22 +178,35 @@ return function(Ship, CM, Fake, VR, CREW, load_crew, X)
         if g.mount and st == g.mount and not M.crew_place(g.key) then return g.start end
         return st
     end
-    local function levelOf(game, g)
-        local b, level = X.boost[g], 0
-        if not b then return 0, nil end
-        for i, k in ipairs(b.keys) do if game.has_building(k) then level = i end end
-        return level, level > 0 and b.steps[level] or nil
+    -- the battle's percents of a group, from the tree's lines and the levels standing in the game's slots (game.standing: the level in its slot), not
+    -- from the module: {ammo, accuracy, range, reload, damage}, and the code of its rows (web/js/tree_model.mjs variantCode)
+    local CODE = {{'accuracy', 'a'}, {'range', 'r'}, {'reload', 't'}, {'damage', 'd'}}
+    local function bonusOf(game, g)
+        local out = {ammo = 0, accuracy = 0, range = 0, reload = 0, damage = 0}
+        local b = X.bonus[g]
+        if not b then return out, '' end
+        for _, keys in ipairs(b.lines) do
+            for _, k in ipairs(keys) do
+                if game.standing(k) then for kind, v in pairs(b.pct[k] or {}) do out[kind] = out[kind] + v end end
+            end
+        end
+        local parts = {}
+        for _, c in ipairs(CODE) do if out[c[1]] ~= 0 then push(parts, c[2] .. string.format('%d', 100 + out[c[1]])) end end
+        return out, table.concat(parts, '_')
     end
-    local function cargoOf(game)
-        local m = 1
-        for k, v in pairs(X.ammo_mod) do if v > m and game.has_building(k) then m = v end end
-        return m
+    -- what the battle's ammunition module reads: {group = percent} of the registry's string ('pct;bombs=130,rifles=130'), nil without one
+    local function pctsOf(text)
+        if type(text) ~= 'string' or not string.match(text, '^pct;') then return nil end
+        local out = {}
+        for g, v in string.gmatch(text, '([%w_]+)=(%-?%d+)') do out[g] = tonumber(v) end
+        return out
     end
 
-    -- the numbers the panel shows for every option of a place (src/tww3_mtb_crew_model.lua crew_sources, crew_bonuses, crew_ammo: the page's own) against
-    -- those the battle applies (the option's ammo x the cargo, src/tww3_mtb_ammo.lua; accuracy and range of the boost's step at its level; reload
-    -- and damage: nothing yet). A difference made only of the known gaps (X.unapplied: the tree's effects the port skips, the mod's own sources the
-    -- battle has not) is counted as a gap; any other is a problem.
+    -- the numbers the panel shows for every option of a place (src/tww3_mtb_crew_model.lua crew_sources, crew_bonuses, crew_ammo, apply_pct,
+    -- apply_damage: the page's own) against those the battle applies: the group's ammunition percent as the registry hands it to src/tww3_mtb_ammo.lua,
+    -- the percents of the weapon's kinds of the tree's lines standing, and the numbers of the projectile of the row written to the group's seats (the
+    -- pack's rows, X.rows) against the panel's numbers with its bonus. A difference made only of the known gaps (X.unapplied: the tree's effects the
+    -- port skips) is counted as a gap; any other is a problem.
     local KINDS = {'ammo', 'accuracy', 'range', 'reload', 'damage'}
     local function gap(line)
         if not gaps[line] then gaps[line] = 0; push(gapOrder, line) end
@@ -198,14 +215,16 @@ return function(Ship, CM, Fake, VR, CREW, load_crew, X)
     local function numbers(w, out)
         local config, game = w.config, w.game
         local sources = CM.crew_sources(config, function(k) return game.has_building(k) end, function(k) return game.standing(k) end)
-        local cargo = cargoOf(game)
+        local pcts = pctsOf(w.svr.mtb_crew_ammo_pct)
+        if not pcts then push(out, 'ammunition: the registry has no percents for the battle: ' .. tostring(w.svr.mtb_crew_ammo_pct)); pcts = {} end
         for _, g in ipairs(config.groups) do
             if X.owned[g.key] then
                 local bonus = CM.crew_bonuses(sources, g.key)
-                local level, step = levelOf(game, g.key)
-                local applied = {ammo = round((cargo - 1) * 100), reload = 0, damage = 0,
-                                 accuracy = step and step.calibration_area and round((1 - step.calibration_area) * 100) or 0,
-                                 range = step and step.effective_range and round((step.effective_range - 1) * 100) or 0}
+                local applied, code = bonusOf(game, g.key)
+                if (pcts[g.key] or 0) ~= applied.ammo then
+                    push(out, 'ammunition ' .. g.key .. ': the battle gets ' .. tostring(pcts[g.key] or 0) .. ' %, the buildings standing give ' .. applied.ammo .. ' %')
+                end
+                applied.ammo = pcts[g.key] or 0
                 for _, kind in ipairs(KINDS) do
                     local b = bonus[kind]
                     local unapplied, names = 0, {}
@@ -236,12 +255,39 @@ return function(Ship, CM, Fake, VR, CREW, load_crew, X)
                 for _, o in ipairs(g.options) do
                     if o.ammo ~= nil and o.seats ~= nil then
                         local shown = CM.crew_ammo({ammo = o.ammo, seats = o.seats}, bonus.ammo.pct, o.men or 0).total
-                        local battle = floor(o.ammo * cargo + 0.5)
+                        local battle = floor(o.ammo * (100 + applied.ammo) / 100 + 0.5)
                         if battle < 1 then battle = 1 end
                         if shown ~= battle and bonus.ammo.pct == applied.ammo then
                             push(out, 'ammo ' .. g.key .. ' ' .. o.key .. ': the panel ' .. shown .. ', the battle ' .. battle .. ' with the same percent')
                         end
                     end
+                end
+                -- the row the seats were written with: its projectile's numbers are the panel's numbers of the standing option with the battle's percents
+                local want = w.last and w.last.choice[g.key]
+                local base = want and X.base[g.key] and X.base[g.key][want]
+                local seat0
+                for _, s in ipairs((w.C.config().groups[g.key] or {}).seats or {}) do
+                    if not (w.last.malakai and s == w.last.malakai.seat) then seat0 = s; break end
+                end
+                local got = base and seat0 and X.rows[w.last.plan[seat0] or '']
+                -- (the option's own row may keep the game's own projectile: known only for the rows of a bonus, which are ours)
+                if base and not got and code ~= '' then push(out, 'rows ' .. g.key .. ' ' .. want .. ': ' .. tostring(seat0) .. ' written ' .. tostring(seat0 and w.last.plan[seat0]) .. ', no projectile known')
+                elseif got then
+                    local b = {}
+                    for _, kind in ipairs(KINDS) do b[kind] = bonus[kind].battle end
+                    local d, a = base.damage, base.ap
+                    if b.damage ~= 0 then d, a = CM.apply_damage(base.damage, base.ap, b.damage) end
+                    local wantRange = b.range ~= 0 and CM.apply_pct(base.range, b.range, 'range') or base.range
+                    local wantReload = b.reload ~= 0 and CM.apply_pct(base.reload, b.reload, 'reload') or base.reload
+                    local wantCalib = base.calib * (100 - b.accuracy) / 100
+                    local said = {}
+                    if got.range ~= wantRange then push(said, 'range ' .. got.range .. ', the panel ' .. wantRange) end
+                    if math.abs(got.reload - wantReload) > 0.001 then push(said, 'reload ' .. got.reload .. ', the panel ' .. wantReload) end
+                    if got.damage ~= d or got.ap ~= a then push(said, 'damage ' .. got.damage .. '+' .. got.ap .. ', the panel ' .. d .. '+' .. a) end
+                    if math.abs(got.calib - wantCalib) > 0.0001 * math.max(1, wantCalib) then push(said, 'spread ' .. got.calib .. ', the panel\'s accuracy ' .. b.accuracy .. ' % of ' .. base.calib) end
+                    if #said > 0 then push(out, 'row ' .. g.key .. ' ' .. want .. ' (' .. tostring(w.last.plan[seat0]) .. '): ' .. table.concat(said, '; ')) end
+                    local line = 'the written row\'s projectile = the panel\'s numbers with the battle\'s percents: ' .. g.key .. ' ' .. (code ~= '' and code or 'own row')
+                    R.info[line] = (R.info[line] or 0) + 1
                 end
             end
         end
@@ -290,14 +336,18 @@ return function(Ship, CM, Fake, VR, CREW, load_crew, X)
                     push(out, 'seats ' .. g.key .. ': the model ' .. tostring(M.crew(g.key)) .. ' (place ' .. tostring(M.crew_place(g.key)) .. ') -> ' ..
                          tostring(want) .. ', written ' .. tostring(last.choice[g.key]))
                 else
-                    local level = levelOf(game, g.key)
+                    local _, code = bonusOf(game, g.key)
                     local spec = CONF.groups[g.key]
                     for _, seat in ipairs(spec.seats or {}) do
-                        local row = (level > 0 and CONF.seats[seat][want .. '@' .. level]) or CONF.seats[seat][want]
+                        local row = (code ~= '' and CONF.seats[seat][want .. '@' .. code]) or CONF.seats[seat][want]
+                        if code ~= '' and spec.armed and spec.armed[want] and not CONF.seats[seat][want .. '@' .. code] then
+                            push(out, 'seat ' .. seat .. ': no row of ' .. want .. ' for the bonus ' .. code .. ' its buildings give')
+                            break
+                        end
                         local mk = last.malakai
                         if mk and seat == mk.seat then row = X.malakai.rows[mk.side] end
                         if last.plan[seat] ~= row then
-                            push(out, 'seat ' .. seat .. ': ' .. tostring(last.plan[seat]) .. ', expected ' .. tostring(row) .. ' (' .. want .. ' level ' .. level .. ')')
+                            push(out, 'seat ' .. seat .. ': ' .. tostring(last.plan[seat]) .. ', expected ' .. tostring(row) .. ' (' .. want .. ' bonus ' .. code .. ')')
                             break
                         end
                     end
@@ -326,8 +376,10 @@ return function(Ship, CM, Fake, VR, CREW, load_crew, X)
             end
         end
         X.harpoon_bundle = X.harpoon_bundle or (CONF.groups.harpoon or {}).off_bundle
-        -- the cargo the battle reads
-        local cargo = cargoOf(game)
+        -- the ammunition the battle reads: each group's percent of the buildings standing (checked per group in numbers below); the old multiplier of
+        -- what targets every group beside it
+        local all = bonusOf(game, 'all')
+        local cargo = 1 + all.ammo / 100
         if last.cargo ~= cargo or w.svr.mtb_crew_ammo_mod ~= tostring(cargo) then
             push(out, 'cargo: written ' .. tostring(last.cargo) .. ' / ' .. tostring(w.svr.mtb_crew_ammo_mod) .. ', standing ' .. cargo)
         end

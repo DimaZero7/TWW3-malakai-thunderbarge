@@ -32,20 +32,19 @@ export const SHOOTING = groups => Object.keys(groups).filter(g => Object.values(
 export const KINDS = {
     ammo: {section: 'crew', name: 'Боезапас', percent: true, positiveGood: true, icon: GI + 'general_ability.png',
            words: t => (t === 'all' ? 'Боезапас каждой команды барки' : `Боезапас ${GROUP_GENITIVE[t] || 'группы «' + t + '»'} барки`),
-           status: t => (t === 'all' ? ['have', 'один множитель на всех: уровень трюма уходит в бой через core:svr_save_string, src/tww3_mtb_ammo.lua умножает запас каждой группы (ammo_mod)']
-                                     : ['dev', 'сейчас множитель один на все группы (ammo_mod, src/tww3_mtb_ammo.lua): нужен свой множитель на группу в той же строке реестра'])},
+           status: () => ['have', 'процент группы: src/tww3_mtb_crew.lua складывает проценты стоящих построек по группам и передаёт их в бой через core:svr_save_string (mtb_crew_ammo_pct), src/tww3_mtb_ammo.lua даёт группе запас × (100 + процент) / 100']},
     accuracy: {section: 'crew', name: 'Меткость', percent: true, positiveGood: true, icon: GI + 'general_ability.png',
                words: t => (t === 'all' ? 'Меткость каждой команды барки' : `Меткость ${GROUP_GENITIVE[t] || 'группы «' + t + '»'} барки`),
-               status: () => ['have', 'boost группы в data/crew_options.json: копия снаряда на уровень, calibration_area × 0,95 / 0,90 / 0,85; «все команды» — boost в каждой группе']},
+               status: () => ['have', 'копия снаряда группы на каждый итог стоящих построек (tools/crew_options.py variant_rows): calibration_area × (100 - процент) / 100; «все команды» — в каждой группе']},
     range: {section: 'crew', name: 'Дальность стрельбы', percent: true, positiveGood: true, icon: GI + 'general_ability.png',
             words: t => (t === 'all' ? 'Дальность стрельбы каждой команды барки' : `Дальность стрельбы ${GROUP_GENITIVE[t] || 'группы «' + t + '»'} барки`),
-            status: () => ['have', 'boost группы: effective_range × 1,1 / 1,2 в копии снаряда (так сделано у орудий от сигнальной системы)']},
+            status: () => ['have', 'копия снаряда группы на каждый итог стоящих построек: effective_range × (100 + процент) / 100, целые метры']},
     reload: {section: 'crew', name: 'Время перезарядки', percent: true, positiveGood: false, icon: GI + 'general_ability.png',
              words: t => (t === 'all' ? 'Время перезарядки каждой команды барки' : `Время перезарядки ${GROUP_GENITIVE[t] || 'группы «' + t + '»'} барки`),
-             status: () => ['dev', 'в boost группы нет base_reload_time: нужно добавить поле в копию снаряда, как calibration_area']},
+             status: () => ['have', 'копия снаряда группы на каждый итог стоящих построек: base_reload_time × (100 + процент) / 100, целые десятые секунды']},
     damage: {section: 'crew', name: 'Урон выстрела', percent: true, positiveGood: true, icon: GI + 'general_ability.png',
              words: t => (t === 'all' ? 'Урон выстрела каждой команды барки' : `Урон выстрела ${GROUP_GENITIVE[t] || 'группы «' + t + '»'} барки`),
-             status: () => ['dev', 'в boost группы нет damage и ap_damage: нужно добавить поля в копию снаряда']},
+             status: () => ['have', 'копия снаряда группы на каждый итог стоящих построек: damage + ap_damage × (100 + процент) / 100, целые; бронебойная часть так же']},
     battle_speed: {section: 'ship', name: 'Скорость барки в бою', percent: true, positiveGood: true, icon: GI + 'general_ability.png',
                    words: () => 'Скорость барки на поле боя',
                    status: () => ['have', 'пассивные способности mtb_engine_speed_1..3 (scalar_speed 1,05 / 1,10 / 1,15) включаются эффектом постройки; новое число (и минус: трюм, броня) — новая строка способности того же образца']},
@@ -306,5 +305,13 @@ export function crewBonuses(sources, group) {
 export function applyPct(base, pct, kind) {
     if (kind === 'reload') return Math.floor(Math.round(base * 10) * (100 + pct) / 100 + 0.5) / 10;
     return Math.floor(base * (100 + pct) / 100 + 0.5);
+}
+// The damage of one projectile with a bonus, as the battle's rows carry it (tools/crew_options.py variant_numbers): damage + armour piercing whole, half
+// up; the armour piercing part the same (no more than the whole), the rest plain damage. The shot's damage on the panel is this times projectiles and
+// volley, so the number is the battle's own (a bonus on the shot's whole rounded once could not be split into the rows). -> {damage, ap}
+export function applyDamage(damage, ap, pct) {
+    const whole = applyPct(damage + ap, pct, 'damage');
+    const a = Math.min(whole, applyPct(ap, pct, 'damage'));
+    return {damage: whole - a, ap: a};
 }
 export const signedPct = (v, space = true) => signed(v) + (space ? ' %' : '%');

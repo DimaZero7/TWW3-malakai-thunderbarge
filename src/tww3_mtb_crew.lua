@@ -29,9 +29,13 @@
 -- One order per group per turn, kept in the save; picking what stands now takes the order back, which uses that turn's change. A demolished building acts at
 -- once and takes back an order for what it unlocked, and does not count as the group's change. A bare mount and the pub (CONFIG.auto_active) stand at once.
 --
--- Boost: some buildings make a group better without changing its option (accuracy of the shooters, range and accuracy of the guns). The numbers live in rows of that group's own weapons,
--- one set of seat rows per level, so nothing else of the unit is touched: the seats point at option@level. Requires: a group's weapons may need another building too (the guns: signals).
--- Ammunition: the level of the cargo chain goes to the battle through the game's scripted value registry, read by src/tww3_mtb_ammo.lua.
+-- Bonuses (stage 5, docs/design/port-to-game.md): the tree's buildings make a group shoot better without changing its option: accuracy, range, reload,
+-- damage, ammunition, in whole per cent, added up over the lines that stand (CONFIG.bonus: each line's levels, each level's percents for the group;
+-- the panel adds the same, src/tww3_mtb_crew_model.lua crew_bonuses). The four of the weapon live in rows of that group's own weapons, one set of seat
+-- rows per total the lines can reach (tools/crew_options.py variant_rows), so nothing else of the unit is touched: the seats point at option@code
+-- (boost_code). Requires: a group's weapons may need another building too (the guns: signals; not in the tree).
+-- Ammunition: each group's percent goes to the battle through the game's scripted value registry ('mtb_crew_ammo_pct', and the old multiplier of what
+-- targets every group, 'mtb_crew_ammo_mod'), read by src/tww3_mtb_ammo.lua.
 --
 -- Hire: an option costs gold once, taken at once when it is ordered, with what is taken kept in the save beside the order. Taking the order back returns all of it, so does a building that
 -- takes the order with it. What stands now is not paid back when it is replaced, and going back to an option taken off is paid again. An empty option is free. The treasury and the saved values
@@ -242,9 +246,12 @@ function M.seat_plan(choice)
     choice = choice or M.get()
     local wanted = {}
     for group, spec in pairs(CONFIG.groups) do
-        local level = M.boost_level(group)
+        local code, option = M.boost_code(group), choice[group]
         for _, seat in ipairs(spec.seats) do
-            wanted[seat] = (level > 0 and CONFIG.seats[seat][choice[group] .. '@' .. level]) or CONFIG.seats[seat][choice[group]]
+            local row = code ~= '' and CONFIG.seats[seat][option .. '@' .. code] or nil
+            -- an armed option has a row for every total its buildings reach (the build stops otherwise): none here is a pack that does not fit
+            if code ~= '' and not row and spec.armed and spec.armed[option] then error('no row of ' .. tostring(option) .. ' for the bonus ' .. code .. ' on ' .. seat) end
+            wanted[seat] = row or CONFIG.seats[seat][option]
         end
     end
     local mk = M.malakai_seat()
@@ -299,9 +306,11 @@ local function write_seats()
     return seen
 end
 
--- What the battle reads: the ammunition of every crew, by the cargo chain. Written with the seats.
+-- What the battle reads: the ammunition of every crew, each group's percent ('pct;bombs=130,rifles=130', 'pct;' for none: src/tww3_mtb_ammo.lua knows
+-- the string by its head), and the old multiplier of what targets every group (a battle module of before stage 5 reads it). Written with the seats.
 local function save_ammo_mod()
     core:svr_save_string('mtb_crew_ammo_mod', tostring(profile() == 'player' and M.ammo_mod() or 1))
+    core:svr_save_string('mtb_crew_ammo_pct', 'pct;' .. (profile() == 'player' and M.ammo_pct() or ''))
 end
 
 function M.apply()
@@ -462,28 +471,52 @@ local function is_built(key)
 end
 M.is_built = is_built
 
--- How many buildings of the group's boost stand: the row level of its seats. The AI and a stock crew have none.
-function M.boost_level(group)
-    local list = CONFIG.groups[group].boost
-    if not list or profile() ~= 'player' then return 0 end
-    local level = 0
-    for i, key in ipairs(list) do
-        if is_built(key) then level = i end
+-- The percents the standing buildings give a group (CONFIG.bonus, 'all': what targets every group): {ammo, accuracy, range, reload, damage}, whole
+-- numbers, each line by the level that stands in its slot (the highest built: a higher level replaces the lower), the lines added up, as the panel
+-- adds them (src/tww3_mtb_crew_model.lua crew_bonuses). The AI and a stock crew have none.
+local BONUS_KINDS = {'ammo', 'accuracy', 'range', 'reload', 'damage'}
+function M.bonus(group)
+    local out = {}
+    for _, k in ipairs(BONUS_KINDS) do out[k] = 0 end
+    local spec = CONFIG.bonus and CONFIG.bonus[group]
+    if not spec or profile() ~= 'player' then return out end
+    for _, keys in ipairs(spec.lines) do
+        local at
+        for _, key in ipairs(keys) do if is_built(key) then at = key end end
+        for kind, v in pairs(at and spec.pct[at] or {}) do out[kind] = out[kind] + v end
     end
-    return level
+    return out
 end
 
--- The ammunition of every crew with the cargo chain.
-function M.ammo_mod()
-    local mod = 1
-    if B.S and new_panel() then
-        for key, m in pairs(CONFIG.ammo_mod) do
-            if m > mod and is_built(key) then mod = m end
-        end
-        return mod
+-- The code of the group's rows for the standing buildings: a letter and 100 + the percent of each kind of the weapon that is not 0 ('a110_r115_t87_d108';
+-- web/js/tree_model.mjs variantCode, tools/crew_options.py variant_code), '' for none: the option's own rows.
+local CODE = {{'accuracy', 'a'}, {'range', 'r'}, {'reload', 't'}, {'damage', 'd'}}
+function M.boost_code(group)
+    local b, parts = M.bonus(group), {}
+    for _, c in ipairs(CODE) do
+        if b[c[1]] ~= 0 then parts[#parts + 1] = c[2] .. string.format('%d', 100 + b[c[1]]) end
     end
+    return table.concat(parts, '_')
+end
+
+-- Each group's ammunition percent for the battle: 'bombs=130,cupolas=130,rifles=130' (groups at 0 left out, sorted).
+function M.ammo_pct()
+    local parts = {}
+    for group in pairs(CONFIG.groups) do
+        local v = M.bonus(group).ammo
+        if v ~= 0 then parts[#parts + 1] = group .. '=' .. string.format('%d', v) end
+    end
+    table.sort(parts)
+    return table.concat(parts, ',')
+end
+
+-- The multiplier of what targets every group (the old battle module's one number): 1 + its percent / 100. The old panel's chains (no tree): the cargo
+-- chain's multipliers (CONFIG.ammo_mod).
+function M.ammo_mod()
+    if CONFIG.bonus and CONFIG.bonus.all then return 1 + M.bonus('all').ammo / 100 end
+    local mod = 1
     for _, item in ipairs(read_built()) do
-        local m = CONFIG.ammo_mod[item.key]
+        local m = (CONFIG.ammo_mod or {})[item.key]
         if m and m > mod then mod = m end
     end
     return mod
@@ -727,13 +760,13 @@ local function model_empty(model, g)
     return spec and (spec.mount or spec.start) or CONFIG.groups[g].mount or CONFIG.groups[g].start
 end
 
--- What the seats are written for: the choice, every group's boost level, Malakai's seat, the cargo. Equal: nothing to write.
+-- What the seats are written for: the choice, every group's bonus code, Malakai's seat, the ammunition. Equal: nothing to write.
 function B.signature()
     local choice, parts = M.get(), {}
-    for _, g in ipairs(group_keys()) do parts[#parts + 1] = g .. '=' .. tostring(choice[g]) .. '@' .. M.boost_level(g) end
+    for _, g in ipairs(group_keys()) do parts[#parts + 1] = g .. '=' .. tostring(choice[g]) .. '@' .. M.boost_code(g) end
     local mk = M.malakai_seat()
     parts[#parts + 1] = 'malakai=' .. (mk and mk.seat or 'helm')
-    parts[#parts + 1] = 'cargo=' .. tostring(M.ammo_mod())
+    parts[#parts + 1] = 'ammo=' .. M.ammo_pct() .. ' cargo=' .. tostring(M.ammo_mod())
     return table.concat(parts, ' ')
 end
 

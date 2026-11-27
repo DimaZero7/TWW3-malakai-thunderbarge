@@ -45,8 +45,15 @@ function I.crew(a)
     local oku, now, nxt = pcall(c.upkeep)
     out.old_upkeep = oku and {now = now, next = nxt} or flat(now)
     out.paying = c.paying and c.paying() or nil
-    out.boost = {}
-    for _, g in ipairs(OWNED) do out.boost[g] = c.boost_level and c.boost_level(g) or nil end
+    -- the group's boost as its rows are named: the bonus code since stage 5 (tww3_mtb_crew.boost_code: 'a105_r105_t95', '' for none; the
+    -- percents M.bonus), the level before it (boost_level)
+    out.boost, out.bonus = {}, {}
+    for _, g in ipairs(OWNED) do
+      if c.boost_code then local okb, b = pcall(c.boost_code, g); out.boost[g] = okb and b or nil
+      elseif c.boost_level then out.boost[g] = c.boost_level(g) end
+      if c.bonus then local okb, b = pcall(c.bonus, g); out.bonus[g] = okb and b or nil end
+    end
+    if c.ammo_pct then local oka, p = pcall(c.ammo_pct); out.ammo_pct = oka and p or nil end
   end
   if s and s.M then
     local M = s.M
@@ -634,14 +641,17 @@ function I.unit_window(a)
     out.ammo_note = info.ammoNote and drawn(info.ammoNote) or nil
     out.ammo_model = info.ammo        -- the panel's own numbers: logged beside, not used for the verdict
     -- every text of the window that says «с N до M» (the bonus line), as the game's components hold it
-    local lines = {}
+    -- and every text of the window (crew_places: the bonus lines of range, «в бою пока не действует» or not)
+    local lines, texts = {}, {}
     local function walk(c)
       local t = c.text_layout and drawn(c) or nil
       if t and sfind(t, ' до ', 1, true) then lines[#lines + 1] = {id = c.id, text = t, box = box(c, 6)} end
+      if t and t ~= '' then texts[#texts + 1] = t end
       for _, k in ipairs(c.children or {}) do walk(k) end
     end
     walk(info.panel)
     out.bonus_lines = lines
+    out.texts = texts
   else
     out.window = 'none (no unit window made for ' .. card .. ')'
   end
@@ -935,10 +945,158 @@ function I.canary()
   return out
 end
 
+-- ---------------------------------------------------------------- the places (session crew_places, 28.11.2026) ----------------------------------------------------------------
+-- The hull as the GAME holds it: the land unit's pointer to its mount row (the hull's look: harpoon or not, patches over the bays that are not there),
+-- read from the game's database through memreader Plus, read only: the same walk as the crew module's write_mounts (src/tww3_mtb_crew.lua), the
+-- offset found by the pointer's value among the rows of CONFIG.hull_mounts. The mod's own code (its rule over its get()) is logged beside, marked so.
+-- The fake game has no memory: it answers with what its recorder of the crew module's write holds (fake_hull_code), marked «fake».
+local DB_ROOT = '48 8B 0D ?? ?? ?? ?? 4C 8B C0 48 8B 91 ?? ?? ?? ?? 48 8B CB E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8B 0D ?? ?? ?? ?? 48 89 81'
+local TABLE_MARK = '48 8D 41 28 48 89 02 48 8B 41 58 49 89 00 C3'
+local function db_tables(mr)
+  local root, count = mr.find_pattern(DB_ROOT)
+  if count ~= 1 then error('database pattern matched ' .. tostring(count) .. ' times') end
+  local mark, mark_count = mr.find_pattern(TABLE_MARK)
+  if mark_count ~= 1 then error('table pattern matched ' .. tostring(mark_count) .. ' times') end
+  local app = mr.add(mr.add(root, 7), mr.read_int32(root, 3, true))
+  local db = mr.read_pointer(mr.read_pointer(app, 0), mr.read_int32(root, 13, true))
+  local found = {}
+  for i = 0, 1812 - 1 do
+    local t = mr.read_pointer(db, i * 0x38)
+    if not mr.is_null(t) and mr.read_chain(t, 0, 0) == mark then found[mr.read_string(mr.read_pointer(t, 0x58), 0)] = t end
+  end
+  return found
+end
+local function db_row(mr, t, key)
+  local node = mr.map_find_key(mr.add(t, 0x28), key)
+  if not node then error('no row ' .. key) end
+  local _, data = mr.read_array(t, 0x08)
+  return mr.read_pointer(data, mr.read_uint32(node, 0x20) * 8)
+end
+function I.hull_read()
+  local c = crew()
+  local cfg = c and c.config and c.config() or {}
+  local out = {mounts = cfg.hull_mounts}
+  local okg, choice = pcall(c.get)
+  if okg and cfg.groups then
+    out.mod_code = (choice.harpoon == cfg.groups.harpoon.start and 'n' or 'h') .. (choice.cannons == 'none' and 'c' or '')
+      .. ((choice.bombs == 'none' or choice.bombs == 'empty') and 'b' or '')
+    out.mod_choice = choice
+  end
+  local mr = _G.memreader_plus
+  if not mr then
+    if _G.fake_hull_code ~= nil then out.from, out.code = 'fake (the recorder of the crew module\'s write)', _G.fake_hull_code
+    else out.from, out.err = 'none', 'no memreader Plus' end
+    out.row = out.code and (cfg.hull_mounts or {})[out.code] or nil
+    return out
+  end
+  local ok, err = pcall(function()
+    local found = db_tables(mr)
+    if not (found.land_units and found.mounts) then error('tables not found') end
+    local lu = db_row(mr, found.land_units, cfg.land_unit)
+    local by_ptr = {}
+    for code, key in pairs(cfg.hull_mounts or {}) do by_ptr[tostring(db_row(mr, found.mounts, key))] = code end
+    for o = 0, 0x400, 8 do
+      local code = by_ptr[tostring(mr.read_pointer(lu, o))]
+      if code then out.offset, out.code = o, code; break end
+    end
+    out.from = 'memory (land unit ' .. tostring(cfg.land_unit) .. ')'
+    if not out.code then out.err = 'no pointer of a hull mount row in the land unit (0..0x400)' end
+  end)
+  if not ok then out.from, out.err = 'memory', flat(err) end
+  out.row = out.code and (cfg.hull_mounts or {})[out.code] or nil
+  return out
+end
+
+-- Each place as the panel DRAWS it (the game's components: own visibility, the texts they hold), never the model's word: on the ship tab the
+-- place's area, its empty layer, the kind's layer shown on the blueprint (crew_<g>_<kind>), the sketch of a kind coming, the tags; the parts of
+-- the drawing at their stage (pencil / build / ink); beside the tree the row of the place (padlock, name, the state line, its tooltip). a.groups.
+function I.place_read(a)
+  local s = screen()
+  if not s.is_open() then local ok, e = s.open(); if not ok then return {opened = false, why = flat(e)} end end
+  -- an open picker first closed by its own cross, as the player does (a click elsewhere only closes it: src/tww3_mtb_ship_ui.lua click)
+  for g, ar in pairs((view() or {}).crewAreas or {}) do if ar.open then s.click('mtb_crew_close_' .. g) end end
+  -- the rows beside the tree are painted only while the buildings tab is shown (src/tww3_mtb_ship_ui.lua refresh: paintShipColumn when not
+  -- ship): read there first, then the ship tab's blueprint
+  s.click('mtb_tab_tree')
+  if s.panel and s.panel.refresh then pcall(s.panel.refresh) end
+  local rows_read = {}
+  do
+    local v0 = view()
+    local col0 = v0.column
+    for _, g in ipairs(a.groups or {}) do
+      local row = col0 and col0.rows and col0.rows[g]
+      if row then
+        rows_read[g] = {padlock = vis(uic_of(row.padlock)), name = drawn(row.name), state = drawn(row.state), tip = tip(row.hit).text,
+                        waiting = vis(uic_of(row.waiting)), box = box(row.hit, 4)}
+      end
+      local set = col0 and col0.crew and col0.crew[g]
+      if set then
+        local shown = {}
+        for k, c in pairs(set.layers or {}) do local x = vis(uic_of(c)); if x and x.own then shown[#shown + 1] = k end end
+        table.sort(shown)
+        rows_read[g] = rows_read[g] or {}
+        rows_read[g].mini_layers = shown
+      end
+    end
+  end
+  s.click('mtb_tab_ship')
+  if s.panel and s.panel.refresh then pcall(s.panel.refresh) end
+  local v = view()
+  local out = {opened = true, places = {}, parts = {}, mini_parts = {}}
+  local function shown_keys(set)
+    local keys = {}
+    for k, c in pairs(set or {}) do local x = vis(uic_of(c)); if x and x.own then keys[#keys + 1] = k end end
+    table.sort(keys)
+    return keys
+  end
+  local function stage_of(layers)
+    local st = {}
+    for _, name in ipairs({'pencil', 'build', 'ink'}) do
+      local c = layers and layers[name]
+      if c then local x = vis(uic_of(c)); if x and x.own then st[#st + 1] = name end end
+    end
+    return table.concat(st, '+')
+  end
+  for part, layers in pairs(v.layers or {}) do out.parts[part] = stage_of(layers) end
+  local col = v.column
+  for part, layers in pairs(col and col.layers or {}) do out.mini_parts[part] = stage_of(layers) end
+  for _, g in ipairs(a.groups or {}) do
+    local ar = v.crewAreas and v.crewAreas[g]
+    local p = {}
+    if ar then
+      p.area = vis(uic_of(ar.area))
+      p.empty = ar.empty and vis(uic_of(ar.empty)) or 'none'
+      p.layers = shown_keys(ar.layers)
+      local known = {}
+      for k in pairs(ar.layers or {}) do known[#known + 1] = k end
+      table.sort(known)
+      p.known_layers = known
+      p.sketches = shown_keys(ar.sketches)
+      p.tags = shown_keys(ar.tags)
+      p.area_box = box(ar.area, 10)
+    else
+      p.area = 'none (no crew area of ' .. g .. ' on the ship tab)'
+    end
+    p.row = rows_read[g]
+    out.places[g] = p
+  end
+  out.look = look()
+  return out
+end
+-- a tab of the panel by its own click ('ship' | 'tree'): the picture of the rows beside the tree after place_read
+function I.show_tab(a)
+  local s = screen()
+  if not s.is_open() then local ok, e = s.open(); if not ok then return {opened = false, why = flat(e)} end end
+  for g, ar in pairs((view() or {}).crewAreas or {}) do if ar.open then s.click('mtb_crew_close_' .. g) end end
+  s.click('mtb_tab_' .. a.tab)
+  if s.panel and s.panel.refresh then pcall(s.panel.refresh) end
+  return {opened = true}
+end
+
 -- this file's own smoke: every read once, protected
 function CH.smoke()
   local lines = {}
-  for _, name in ipairs({'crew', 'barge', 'look', 'hud', 'log_mark', 'game_windows', 'tab_read', 'canary', 'message_read'}) do
+  for _, name in ipairs({'crew', 'barge', 'look', 'hud', 'log_mark', 'game_windows', 'tab_read', 'canary', 'message_read', 'hull_read'}) do
     local ok, r = protect(I[name], {})
     lines[#lines + 1] = 'S\t' .. name .. '\t' .. (ok and 'ok' or ('ERR ' .. flat(r)))
   end

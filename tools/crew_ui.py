@@ -195,6 +195,8 @@ def group_numbers(t, group_key, option_key, opt, group):
     p = own.get(weapon["default_projectile"]) or next(r for r in t["_stock"]["projectiles"] if r["key"] == weapon["default_projectile"])
     out = {"damage": round(p["damage"]), "ap": round(p["ap_damage"]), "reload": round(p["base_reload_time"], 1), "range": round(p["effective_range"]),
            "shots": p["projectile_number"], "volley": p["shots_per_volley"], "burst": p["burst_size"], "ammo": opt.get("ammo"),
+           # the spread of the shots (calibration_area): the panel's accuracy bonus is this x (100 - pct) / 100 in the battle's rows (stage 5)
+           "spread": round(p["calibration_area"], 6),
            # the ammunition as the game shows a unit's: volleys a man or gun (the group's ammo is these x its seats; docs/design/ammo-balance.md)
            "volleys": (opt.get("ammo_rule") or {}).get("per_seat"), "seats": (opt.get("ammo_rule") or {}).get("seats")}
     explosion = p.get("explosion_type")

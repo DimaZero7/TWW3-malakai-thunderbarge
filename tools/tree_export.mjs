@@ -9,8 +9,9 @@
 // An effect of a level becomes (effects[].port.as):
 //   game      a row of building_effects_junction: the game's effect, the value, a scope the game itself uses for it (below)
 //   text      a line of text only: an effect of ours whose description is the line (a free line of the author)
-//   boost     the crew group's own projectile rows per level (data/crew_options.json boost, tools/crew_options.py), with its line of text
-//   ammo_mod  the crew's ammunition multiplier of src/tww3_mtb_ammo.lua (one for all groups), with its line of text
+//   boost     the crew group's own projectile rows per total of its standing buildings (crew_config.bonus, tools/crew_options.py variant_rows):
+//             accuracy, range, reload, damage; with its line of text
+//   ammo      the crew group's ammunition percent, summed per group by src/tww3_mtb_crew.lua and applied by src/tww3_mtb_ammo.lua; with its line of text
 //   ability   the mod's ability (data/crew_options.json abilities), enabled by the level
 //   skip      not in this stage: «нужна разработка» (stage 5) or nothing in the game to carry it; listed per level in skipped, nothing in the game
 // The scope of a game effect: the stock row of the same level (a stock key overrides it), else the scope the catalogue gives the kind, else the one the
@@ -138,8 +139,6 @@ function scopeFor(effect, building, vanilla, fixed) {
 
 // what the port does with an effect's kind besides the game's own effects
 const SKIP_WHY = {
-    reload: 'stage 5: the reload of one group (base_reload_time in the group\'s projectile copies, combinations of several lines)',
-    damage: 'stage 5: the damage of one group (damage and ap_damage in the group\'s projectile copies, combinations of several lines)',
     battle_speed: 'stage 5: the tree adds the speeds of several lines (engines, hold, hull, armour); the mod\'s passive abilities multiply and have other numbers',
     missile_resist: 'stage 5: an effect of ours with unit_damage_resistance_missile_mod on mtb_dwf_malakai_thunderbarge',
     hp: 'stage 5 and question В8: no effect of the game changes a unit\'s hit points',
@@ -148,17 +147,20 @@ const SKIP_WHY = {
     army_cost: 'stage 5: a unit set of the chosen units and an effect with cost_mod on it',
     army_upkeep: 'stage 5: a unit set of the chosen units and an effect with upkeep_mod on it',
     influence: 'the game\'s script sets the radius by the keys support_radius_1/2 (question В8: the game\'s radius); the stock row of those levels stays',
-    ammo_group: 'stage 5: the ammunition of one group (the mod has one multiplier for all groups)',
-    crew_lines: 'stage 5: the bonuses of several lines add up for this group (one projectile copy per combination)',
+    crew_lines: `the bonuses of this group's lines reach more totals than the build makes (tree_model.mjs VARIANT_CAP ${T.VARIANT_CAP})`,
     ability_unknown: 'no such ability in the mod (data/crew_options.json abilities)',
 };
 // game effects the tree names whose stock row of a stock-key level stays as it is (not overridden, not zeroed)
 const keepStock = new Set([E.KINDS.influence.game]);
 
-// ---- the boosts: an accuracy or range of one group that comes from one line only (web/js/tree_model.mjs crewBoosts: the page marks by the same rule
-// what the battle does not apply yet) ----
+// ---- the crew's bonuses per group: its lines, their levels' percents, the variants of its projectile rows (web/js/tree_model.mjs crewBoosts: the page
+// marks by the same rule what the battle does not apply) ----
 const fullOf = Object.fromEntries(design.nodes.map(n => [n.id, T.resolve(design, n.id).full]));
 const crewBoosts = T.crewBoosts(design, lines, Object.keys(groups));
+for (const [g, n] of Object.entries(crewBoosts.tooMany)) {
+    errors.push(`crew ${g}: ${n === Infinity ? 'over 100000 combinations of its lines' : n + ' variants of its projectile rows'}, more than ${T.VARIANT_CAP} `
+                + `(web/js/tree_model.mjs VARIANT_CAP): the tree's bonuses of this group cannot all be rows`);
+}
 const abilities = Object.keys(crewOptions.abilities).filter(k => !k.startsWith('_'));
 
 // ---- the levels ----
@@ -196,11 +198,11 @@ for (const l of lines) for (const [li, id] of l.ids.entries()) {
         else if (['horde_cost', 'campaign_movement', 'sight'].includes(done.kind)) p = gameRow(E.KINDS[done.kind].game, done.value, E.KINDS[done.kind].scope || null, done);
         else if (done.kind === 'influence') p = {as: 'skip', why: SKIP_WHY.influence};
         else if (done.kind === 'ability') p = abilities.includes(done.target) ? {as: 'ability', ability: done.target} : {as: 'skip', why: SKIP_WHY.ability_unknown};
-        else if (['ammo', 'accuracy', 'range'].includes(done.kind)) {
+        else if (['ammo', 'accuracy', 'range', 'reload', 'damage'].includes(done.kind)) {
             p = T.crewPort(done, id, crewBoosts);
             if (p.as === 'skip') p = {as: 'skip', why: SKIP_WHY[p.why]};
         } else p = {as: 'skip', why: SKIP_WHY[done.kind] || 'not ported'};
-        if (p.as === 'boost' || p.as === 'ammo_mod') p.text_effect = textLine(x, done);
+        if (p.as === 'boost' || p.as === 'ammo') p.text_effect = textLine(x, done);
         if (p.as === 'skip') skipped.push({from: x.from, id: e.id, kind: done.kind || 'text', target: done.target || null, value: done.value ?? null, text: done.text, why: p.why});
         effects.push({from: x.from, id: e.id, key: x.key, kind: done.kind || null, target: done.target || null, effect: done.effect || null, value: done.value ?? null,
                       text: done.text, good: done.good !== false, icon: done.icon || null, status, port: p});
@@ -274,19 +276,21 @@ const vanillaAi = {mode: port.vanilla_chains.mode, chains: aiChains, levels: aiC
 
 // ---- what the current crew Lua reads by building (tools/tree_port.py crew_config) ----
 const barge = out.find(r => r.parts_new.some(p => p.part === 'barge')) || out.find(r => r.mod_key === 'airship_hull_2');
-const buildings = {}, autoActive = [barge.short], ammoMod = {}, abilityBy = {}, names = {};
+const buildings = {}, autoActive = [barge.short], abilityBy = {}, names = {};
 for (const r of out) {
     names[r.short] = r.name;
     if (r.bindings.length) buildings[r.short] = r.bindings;
     const sets = r.bindings.some(([g, o]) => groups[g].no_panel || groups[g].mount === o);
     if (sets && r.short !== barge.short) autoActive.push(r.short);
     for (const e of r.effects) {
-        if (e.port.as === 'ammo_mod') ammoMod[r.short] = e.port.mult;
         if (e.port.as === 'ability') (abilityBy[e.port.ability] ||= []).push(r.short);
     }
 }
-const boost = Object.fromEntries(Object.entries(crewBoosts.boostOf).map(([g, b]) => [g, {buildings: b.levels.map(short), steps: b.steps}]));
-const crewConfig = {buildings, auto_active: autoActive, ammo_mod: ammoMod, boost, abilities: abilityBy, names};
+// the bonuses per group in the mod's keys (and 'all': what targets every group): its lines (levels in order), each level's percents for the group,
+// the variants its projectile rows are made for (tools/crew_options.py variant_rows, src/tww3_mtb_crew.lua bonus and boost_code)
+const bonus = Object.fromEntries(Object.entries(crewBoosts.boostOf).map(([g, b]) => [g, {
+    lines: b.lines.map(l => ({line: short(l.first), keys: l.ids.map(short), pct: l.pct})), variants: b.variants, tuples: b.tuples}]));
+const crewConfig = {buildings, auto_active: autoActive, bonus, abilities: abilityBy, names};
 
 // ---- counts and the file ----
 const counts = {
@@ -294,7 +298,7 @@ const counts = {
     effects_in_tree: out.reduce((s, r) => s + r.effects.length, 0),
     effect_rows_game: out.reduce((s, r) => s + r.rows.effects.length, 0), effect_rows_zero: out.reduce((s, r) => s + r.rows.zero.length, 0),
     effect_rows_text: out.reduce((s, r) => s + r.rows.text.length, 0),
-    effects_by_mod_mechanism: out.reduce((s, r) => s + r.effects.filter(e => ['boost', 'ammo_mod', 'ability'].includes(e.port.as)).length, 0),
+    effects_by_mod_mechanism: out.reduce((s, r) => s + r.effects.filter(e => ['boost', 'ammo', 'ability'].includes(e.port.as)).length, 0),
     effects_skipped: out.reduce((s, r) => s + r.skipped.length, 0),
     units_rows: out.reduce((s, r) => s + r.rows.units.length, 0), requirement_rows: requirements.length, upgrade_rows: upgrades.length,
     levels_with_several_requirements: out.filter(r => r.requires.length >= 2).length, levels_with_several_rows: out.filter(r => r.requires_rows.length >= 2).length,

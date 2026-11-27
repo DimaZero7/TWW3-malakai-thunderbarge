@@ -11,6 +11,7 @@
 --   crew_sources(config, has, standing) -> [{effect, from, mod}]   what acts on the crew's shooting (web/js/crew_model.mjs crewSources)
 --   crew_bonuses(sources, group) -> {kind = {pct, battle, from}}   the percents of one group, all and those the battle applies (effects_model.mjs crewBonuses)
 --   apply_pct(base, pct, kind)                                     a number with a bonus (effects_model.mjs applyPct)
+--   apply_damage(damage, ap, pct) -> damage, ap                    one projectile's damage with a bonus (effects_model.mjs applyDamage)
 --   crew_places(n, men), crew_ammo(n, pct, men), plural(v, forms), ammo_share(a, group, per)
 --
 -- The same in the game's Lua and in plain Lua 5.1 (tools/game_lua_env.py; the replay runs under it): no string cutting, no math.huge, numbers
@@ -136,6 +137,15 @@ end
 function M.apply_pct(base, pct, kind)
     if kind == 'reload' then return round(round(base * 10) * (100 + pct) / 100) / 10 end
     return round(base * (100 + pct) / 100)
+end
+
+-- the damage of one projectile with a bonus as the battle's rows carry it (effects_model.mjs applyDamage): the whole half up, the armour piercing part
+-- the same (no more than the whole), the rest plain damage -> damage, ap
+function M.apply_damage(damage, ap, pct)
+    local whole = M.apply_pct(damage + ap, pct, 'damage')
+    local a = M.apply_pct(ap, pct, 'damage')
+    if a > whole then a = whole end
+    return whole - a, a
 end
 
 -- ---- the ammunition of a crew as the player reads it ----

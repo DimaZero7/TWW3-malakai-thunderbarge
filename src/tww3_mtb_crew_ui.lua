@@ -156,18 +156,20 @@ local function damage_text(row)
     return table.concat(parts, ', ')
 end
 
--- The numbers as they are now: the guns' range with the signal chain, every crew's ammunition with the cargo chain.
+-- The numbers as they are now: the group's range and ammunition with the bonuses of the buildings that stand (tww3_mtb_crew.bonus: the tree's
+-- percents, stage 5), by the new panel's rule (web/js/effects_model.mjs applyPct, crew_model.mjs crewAmmo): whole, half up on whole numbers.
+local function bonus_now(group)
+    local c = crew()
+    local ok, b = pcall(c.bonus, group)
+    return ok and type(b) == 'table' and b or {ammo = 0, range = 0}
+end
 local function range_now(group, row)
-    local c, n = crew(), row.numbers or {}
-    local steps = DATA.groups[group].range_steps
-    local level = steps and c.boost_level(group) or 0
-    return math.floor((n.range or 0) * (steps and steps[level] or 1) + 0.5)
+    local n = row.numbers or {}
+    return math.floor((n.range or 0) * (100 + (bonus_now(group).range or 0)) / 100 + 0.5)
 end
 
-local function ammo_now(row)
-    -- the new panel's rule (web/js/crew_model.mjs crewAmmo): the bonus in whole per cent, half up on whole numbers
-    local pct = math.floor((crew().ammo_mod() - 1) * 100 + 0.5)
-    return math.floor((row.numbers or {}).ammo * (100 + pct) / 100 + 0.5)
+local function ammo_now(group, row)
+    return math.floor((row.numbers or {}).ammo * (100 + (bonus_now(group).ammo or 0)) / 100 + 0.5)
 end
 
 local function tooltip(row, locked_by, spent, need_text, hire, poor)
@@ -180,7 +182,7 @@ local function tooltip(row, locked_by, spent, need_text, hire, poor)
         if n.shots > 1 or n.volley > 1 then lines[#lines + 1] = 'Снарядов за выстрел: ' .. n.shots .. ', выстрелов за залп: ' .. n.volley end
         lines[#lines + 1] = 'Перезарядка: ' .. number_text(n.reload) .. ' с'
         lines[#lines + 1] = 'Дальность: ' .. (row.range_text or (range_now(M.selected, row) .. ' м'))
-        lines[#lines + 1] = 'Запас группы на бой: ' .. tostring(ammo_now(row))
+        lines[#lines + 1] = 'Запас группы на бой: ' .. tostring(ammo_now(M.selected, row))
     end
     if (hire or 0) > 0 then lines[#lines + 1] = 'Найм: ' .. hire .. ' золота, списывается сразу при выборе. Отмена заказа до конца хода вернёт всё' end
     if (row.upkeep or 0) > 0 then lines[#lines + 1] = 'Содержание: ' .. row.upkeep .. ' золота за ход' end

@@ -6,6 +6,7 @@ crew, so without memreader Plus the unit is the stock barge. Every option's weap
 src/tww3_mtb_ammo.lua changes a byte in it during a battle (docs/design/separate-ammo.md).
 """
 import json
+import math
 import re
 import struct
 import sys
@@ -82,26 +83,96 @@ def ammo_entry(opt, group_key, key, rows):
     return {"ammo": opt["ammo"], "rows": rows}
 
 
-def boost_rows(group_key, key, opt, group, t, weapon_row, projectile, seat_rows, ammo):
-    """The same option at each level of its group's boost (data/crew_options.json, boost): the numbers live in the projectile, so a bonus touches this group only.
-    Rows: projectile, weapon, stats, one seat row each. Returns {seat: {level: personality}}."""
+WEAPON_KINDS = ("accuracy", "range", "reload", "damage")     # web/js/tree_model.mjs CREW_WEAPON_KINDS
+LETTER = {"accuracy": "a", "range": "r", "reload": "t", "damage": "d"}
+VARIANT_CAP = 64        # web/js/tree_model.mjs VARIANT_CAP
+
+
+def variant_code(totals):
+    """web/js/tree_model.mjs variantCode: 'a110_r115_t87_d108', '' for none."""
+    return "_".join(f"{LETTER[k]}{100 + totals[k]}" for k in WEAPON_KINDS if totals.get(k))
+
+
+def reachable_variants(bonus):
+    """Every total of the weapon's kinds a group's lines reach together (one level or none of each line), from the tree's lines and percents
+    (crew_config.bonus): {code: totals}. The rows must exist for each, or the battle would have none for those buildings."""
     out = {}
-    if not group.get("boost") or (opt.get("ui") or {}).get("hidden"):
+
+    def walk(i, totals):
+        if i == len(bonus["lines"]):
+            code = variant_code(totals)
+            if code:
+                out[code] = {k: totals.get(k, 0) for k in WEAPON_KINDS}
+            return
+        walk(i + 1, totals)
+        for pct in bonus["lines"][i]["pct"]:
+            walk(i + 1, {k: totals.get(k, 0) + pct.get(k, 0) for k in WEAPON_KINDS})
+    walk(0, {})
+    return out
+
+
+def check_variants(group_key, bonus):
+    """The tree's list of variants (tools/tree_export.mjs) is every reachable total and no more, under the cap: else the build stops."""
+    reach = reachable_variants(bonus)
+    listed = {v["code"]: {k: v[k] for k in WEAPON_KINDS} for v in bonus.get("variants", [])}
+    if reach != listed:
+        missing = sorted(set(reach) - set(listed))
+        extra = sorted(set(listed) - set(reach))
+        raise SystemExit(f"crew bonus of {group_key}: reachable totals without a variant {missing}, variants no buildings reach {extra}"
+                         f"{' (or other numbers)' if not missing and not extra else ''}: tools/tree_export.mjs and the build disagree")
+    if len(reach) > VARIANT_CAP:
+        raise SystemExit(f"crew bonus of {group_key}: {len(reach)} variants of its projectile rows, more than {VARIANT_CAP}")
+    return reach
+
+
+def apply_pct(base, pct):
+    """web/js/effects_model.mjs applyPct for whole numbers: half up on whole numbers."""
+    return math.floor(base * (100 + pct) / 100 + 0.5)
+
+
+def variant_numbers(projectile, totals):
+    """The projectile's numbers for the totals, by the panel's rules (web/js/effects_model.mjs applyPct, applyDamage; docs/design/port-to-game.md, stage 5):
+      accuracy  calibration_area x (100 - pct) / 100 (a smaller area is a tighter spread: +10 % -> x 0.9; the mod's boost rule since the old chains)
+      range     effective_range, whole metres, half up
+      reload    base_reload_time on whole tenths, half up (the panel's reload is the tenth)
+      damage    damage + ap_damage of one projectile, whole, half up; the armour piercing part the same, the rest plain damage"""
+    out = {}
+    if totals.get("accuracy"):
+        out["calibration_area"] = f32(projectile["calibration_area"] * (100 - totals["accuracy"]) / 100)
+    if totals.get("range"):
+        out["effective_range"] = apply_pct(projectile["effective_range"], totals["range"])
+    if totals.get("reload"):
+        out["base_reload_time"] = f32(math.floor(round(projectile["base_reload_time"] * 10) * (100 + totals["reload"]) / 100 + 0.5) / 10)
+    if totals.get("damage"):
+        whole = apply_pct(projectile["damage"] + projectile["ap_damage"], totals["damage"])
+        ap = min(whole, apply_pct(projectile["ap_damage"], totals["damage"]))
+        out["ap_damage"], out["damage"] = ap, whole - ap
+    return out
+
+
+def variant_rows(group_key, key, opt, group, t, weapon_row, projectile, seat_rows, ammo):
+    """The same option at each total of its group's bonuses (crew_config.bonus: the tree's lines, tools/tree_export.mjs): the numbers live in the projectile,
+    so a bonus touches this group only. Rows per variant: projectile, weapon, stats, one seat row each seat. Returns {seat: {code: personality}}."""
+    out = {}
+    bonus = (CONFIG.get("bonus") or {}).get(group_key)
+    if not bonus or (opt.get("ui") or {}).get("hidden"):
         return out
-    for level, step in enumerate(group["boost"]["steps"], 1):
-        numbers = {k: (round(projectile[k] * v) if isinstance(projectile[k], int) else f32(projectile[k] * v)) for k, v in step.items()}
-        new_projectile = dict(projectile, key=f"mtb_p_{key}_b{level}", **numbers)
+    like_stats = next(r for r in t["battle_entity_stats"] if r["primary_missile_weapon"] == weapon_row["key"])
+    for code, totals in sorted(check_variants(group_key, bonus).items()):
+        new_projectile = dict(projectile, key=f"mtb_p_{key}_{code}", **variant_numbers(projectile, totals))
+        new_weapon = dict(weapon_row, key=f"mtb_w_{key}_{code}", default_projectile=new_projectile["key"])
+        stats = f"mtb_s_{key}_{code}"
+        for table, row in (("projectiles", new_projectile), ("missile_weapons", new_weapon), ("battle_entity_stats", {"key": stats})):
+            if any(r["key"] == row["key"] for r in t[table]):
+                raise SystemExit(f"{group_key} / {key}: {table} {row['key']} twice (two groups with this option key and bonuses)")
         t["projectiles"].append(new_projectile)
-        new_weapon = dict(weapon_row, key=f"mtb_w_{key}_b{level}", default_projectile=new_projectile["key"])
         t["missile_weapons"].append(new_weapon)
         ammo[group_key][key]["rows"].append(ammo_row(new_weapon, new_projectile))
-        stats = f"mtb_s_{key}_b{level}"
-        like_stats = next(r for r in t["battle_entity_stats"] if r["primary_missile_weapon"] == weapon_row["key"])
         t["battle_entity_stats"].append(dict(like_stats, key=stats, primary_missile_weapon=new_weapon["key"]))
         for seat, row in seat_rows.items():
-            name = f"{row['key']}_b{level}"
+            name = f"{row['key']}_{code}"
             t["battle_personalities"].append(dict(row, key=name, battle_entity_stats=stats))
-            out.setdefault(seat, {})[level] = name
+            out.setdefault(seat, {})[code] = name
     return out
 
 
@@ -227,9 +298,9 @@ def option_rows(group_key, key, opt, group, stock, t, stock_seat, details, ammo,
         out[seat] = personality
         seat_rows[seat] = row
     if weapon_row is not None:
-        for seat, levels in boost_rows(group_key, key, opt, group, t, weapon_row, base_projectile, seat_rows, ammo).items():
-            for level, name in levels.items():
-                out[f"{seat}@{level}"] = name
+        for seat, codes in variant_rows(group_key, key, opt, group, t, weapon_row, base_projectile, seat_rows, ammo).items():
+            for code, name in codes.items():
+                out[f"{seat}@{code}"] = name
     if volley and not any(r["key"] == cannon_meta.table_name(volley["tag"], "left") for r in t.setdefault("battle_animations_table", [])):
         t["battle_animations_table"] += cannon_meta.rows(volley)
     return out, files
@@ -380,6 +451,7 @@ def ammo_module(t, stock, unit, barge, ammo):
     """The battle module with its data."""
     land_unit = one(stock["land_units"], key=barge)
     data = {"land_unit": unit, "seat_count": 29, "primary_base": land_unit["primary_ammo"] * 29, "ammo_mod_key": "mtb_crew_ammo_mod",
+            "ammo_pct_key": "mtb_crew_ammo_pct",
             "checks": [["wh3_dlc25_dwf_thunderbarge_grudge_raker_grungni", True], ["wh3_dlc25_dwf_thunderbarge_cannon", False]],
             "seat_group": {seat: key for key, group in CONFIG["groups"].items() for seat in group["seats"] if ammo[key]},
             "groups": {key: {"options": options} for key, options in ammo.items() if options}}
@@ -405,10 +477,10 @@ def building_bindings(t, stock):
                 raise SystemExit(f"crew_options.json: {short}: no option {group} / {option}")
         bindings[key] = [{"group": group, "option": option} for group, option in pairs]
     followed = set(bindings) | {prefix + s for s in CONFIG["ammo_mod"]}
+    followed |= {prefix + s for b in (CONFIG.get("bonus") or {}).values() for line in b["lines"] for s in line["keys"]}
     # the building that makes the barge (src/tww3_mtb_crew.lua, has_barge) is followed even when it unlocks no crew option
     followed.add(prefix + CONFIG["auto_active"][0])
     for group in CONFIG["groups"].values():
-        followed |= {prefix + s for s in group.get("boost", {}).get("buildings", [])}
         if group.get("requires"):
             followed.add(prefix + group["requires"]["building"])
     chains = {rows[key]["chain"] for key in followed}
@@ -517,6 +589,24 @@ def malakai_rows(t, stock, unit, stock_seat):
              "rail_variant": spec["rail_variant"], "helm_variant": spec["helm_variant"]}, files, ammo_group)
 
 
+def missing_rows(data, seats, drop=None):
+    """Every reachable total of the crew's bonuses (reachable_variants over data["bonus"], the percents the Lua sums) has a seat row on every seat for every
+    armed option of the group (data["groups"][g]["armed"]): else SystemExit. drop: (seat, option@code) taken out first, to show the stop (--selftest)."""
+    seats = {s: dict(rows) for s, rows in seats.items()}
+    if drop:
+        seats[drop[0]].pop(drop[1], None)
+    for group_key, b in data["bonus"].items():
+        spec = data["groups"].get(group_key)
+        if not spec:
+            continue
+        lines = [{"pct": [b["pct"][key] for key in keys]} for keys in b["lines"]]
+        for code in reachable_variants({"lines": lines}):
+            for key in spec.get("armed", {}):
+                for seat in spec["seats"]:
+                    if f"{key}@{code}" not in seats.get(seat, {}):
+                        raise SystemExit(f"{group_key} / {key}: no row on {seat} for the reachable total {code}: the battle would have no row for those buildings")
+
+
 def extend(t, stock, unit, barge, table_name_check=True):
     """Adds the rows of all options to the tables t. Returns {pack path: bytes}, with the Lua module."""
     stock_seat = {r["riders_attachment_point"]: r["battle_personality"]
@@ -567,18 +657,24 @@ def extend(t, stock, unit, barge, table_name_check=True):
         for field in ("always", "off_bundle", "mount", "no_panel"):
             if group.get(field):
                 data["groups"][group_key][field] = group[field]
-        if group.get("boost"):
-            data["groups"][group_key]["boost"] = [prefix + s for s in group["boost"]["buildings"]]
         if group.get("requires"):
             data["groups"][group_key]["requires"] = prefix + group["requires"]["building"]
         ammo[group_key] = {}
         for key, opt in group["options"].items():
             rows_of_option, definition_files = option_rows(group_key, key, opt, group, stock, t, stock_seat, details, ammo, own_stats)
             for seat, personality in rows_of_option.items():
-                seat, _, level = seat.partition("@")
-                seats.setdefault(seat, {})[f"{key}@{level}" if level else key] = personality
+                seat, _, code = seat.partition("@")
+                seats.setdefault(seat, {})[f"{key}@{code}" if code else key] = personality
+                if code:
+                    data["groups"][group_key].setdefault("armed", {})[key] = True
             files.update(definition_files)
             files.update(option_files(group_key, key, opt))
+    # the crew's bonuses per group for the Lua (src/tww3_mtb_crew.lua bonus, boost_code): the lines in full keys, each level's percents for the group;
+    # every reachable total of an armed option has its rows (variant_rows), checked again here seat by seat: a total without them stops the build
+    data["bonus"] = {g: {"lines": [[prefix + s for s in line["keys"]] for line in b["lines"]],
+                         "pct": {prefix + s: pct for line in b["lines"] for s, pct in zip(line["keys"], line["pct"])}}
+                     for g, b in (CONFIG.get("bonus") or {}).items()}
+    missing_rows(data, seats)
     weapon_upgrades(t, stock, unit, ammo, own_stats)
     malakai, malakai_files, malakai_ammo = malakai_rows(t, stock, unit, stock_seat)
     if malakai:
@@ -617,3 +713,42 @@ def extend(t, stock, unit, barge, table_name_check=True):
     files["__building_text__"] = json.dumps(crew_ui.building_lines(CONFIG, t, stock, bindings), ensure_ascii=False).encode("utf-8")
     files[f"script{SEP}battle{SEP}mod{SEP}tww3_mtb_ammo.lua"] = ammo_module(t, stock, unit, barge, ammo)
     return files
+
+
+def selftest():
+    """py -3.14 tools/crew_options.py --selftest: the build's stops over the author's tree (build/tree/tree_rows.json): the tree's variants pass; a variant
+    taken out of the tree's list stops it (check_variants); a seat row of one reachable total taken out stops it (missing_rows). Exit 1 when a stop is missed."""
+    rows = json.loads((REPO / "build" / "tree" / "tree_rows.json").read_text(encoding="utf-8"))
+    prefix = CONFIG["buildings_prefix"]
+    bad = 0
+    for g, b in rows["crew_config"]["bonus"].items():
+        reach = check_variants(g, b)
+        if not reach:
+            continue
+        dropped = dict(b, variants=b["variants"][1:])
+        try:
+            check_variants(g, dropped)
+            print(f"MISSED {g}: the tree's list without {b['variants'][0]['code']} passed")
+            bad += 1
+        except SystemExit as e:
+            print(f"stop ok ({g}, variant {b['variants'][0]['code']} out of the list): {e}")
+        seats = {f"ap_{g}_{i}": {} for i in range(2)}
+        data = {"bonus": {g: {"lines": [[prefix + s for s in line["keys"]] for line in b["lines"]],
+                              "pct": {prefix + s: pct for line in b["lines"] for s, pct in zip(line["keys"], line["pct"])}}},
+                "groups": {g: {"seats": list(seats), "armed": {"kind": True}}}}
+        for seat in seats:
+            seats[seat] = {f"kind@{code}": f"row_{code}" for code in reach}
+        missing_rows(data, seats)
+        code = sorted(reach)[-1]
+        try:
+            missing_rows(data, seats, drop=(f"ap_{g}_1", f"kind@{code}"))
+            print(f"MISSED {g}: a seat without the row of {code} passed")
+            bad += 1
+        except SystemExit as e:
+            print(f"stop ok ({g}, the row of {code} taken off one seat): {e}")
+    print(f"crew_options selftest: {bad} missed stops")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__" and "--selftest" in sys.argv:
+    sys.exit(selftest())

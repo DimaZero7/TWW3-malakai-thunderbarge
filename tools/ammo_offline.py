@@ -282,6 +282,29 @@ def main():
     got = {g: w.get(f"tww3_mtb_ammo.read().{g}.start") for g in STOCK}
     check("the hold's bonus rounds as the panel: whole per cent, half up on whole numbers", got == want, f"got {got}, the panel's {want}")
 
+    # stage 5: each group's own percent (src/tww3_mtb_crew.lua ammo_pct, the tree's effects added up per group: 'pct;bombs=130,rifles=130'); a group
+    # not named gets 0, the old multiplier is not used beside it; Malakai's rifle none; the panel's rounding
+    pcts = {"rifles": 130, "bombs": 130, "cupolas": 15}
+    w = World(source, STOCK)
+    w.run(f'mem.st_rifles7[0x20] = "{his}"; core = {{svr_load_string = function(_, k) if k == "mtb_crew_ammo_pct" then return "pct;bombs=130,cupolas=15,rifles=130" end return "2" end}}')
+    w.load()
+    want = {g: (options[g] * (100 + pcts.get(g, 0)) + 50) // 100 for g in STOCK}
+    got = {g: w.get(f"tww3_mtb_ammo.read().{g}.start") for g in STOCK}
+    check("each group's own percent: as the panel, a group not named 0, not the old multiplier", got == want, f"got {got}, the panel's {want}")
+    check("each group's own percent: Malakai's rifle without it", w.get("tww3_mtb_ammo.read().malakai.start") == rail["ammo"], w.get("tww3_mtb_ammo.report()"))
+    # 'pct;' alone: the buildings give nothing, every group its own ammo (not the old multiplier)
+    w = World(source, STOCK)
+    w.run('core = {svr_load_string = function(_, k) if k == "mtb_crew_ammo_pct" then return "pct;" end return "2" end}')
+    w.load()
+    got = {g: w.get(f"tww3_mtb_ammo.read().{g}.start") for g in STOCK}
+    check("an empty percent list: every group as it is", got == {g: options[g] for g in STOCK}, f"got {got}")
+    # a string of another head (an empty registry, a campaign module of before): the old multiplier for every group
+    w = World(source, STOCK)
+    w.run('core = {svr_load_string = function(_, k) if k == "mtb_crew_ammo_pct" then return "" end return "2" end}')
+    w.load()
+    got = {g: w.get(f"tww3_mtb_ammo.read().{g}.start") for g in STOCK}
+    check("no percent list: the old multiplier", got == {g: options[g] * 2 for g in STOCK}, f"got {got}")
+
     w = World(source, STOCK)
     w.run('mem.st_rifles0[0x20] = "' + his + '"')     # his weapon on a seat not his: something is wrong, stock pools
     w.load()
