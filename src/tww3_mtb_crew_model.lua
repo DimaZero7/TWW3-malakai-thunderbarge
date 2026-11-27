@@ -131,10 +131,11 @@ function M.crew_bonuses(sources, group)
     return out
 end
 
+-- half up on whole numbers (effects_model.mjs applyPct): whole units, or whole tenths of the reload, times (100 + pct); an exact .5 stays exact
+-- in float32 as in a double
 function M.apply_pct(base, pct, kind)
-    local v = base * (1 + pct / 100)
-    if kind == 'reload' then return round(v * 10) / 10 end
-    return round(v)
+    if kind == 'reload' then return round(round(base * 10) * (100 + pct) / 100) / 10 end
+    return round(base * (100 + pct) / 100)
 end
 
 -- ---- the ammunition of a crew as the player reads it ----
@@ -149,7 +150,8 @@ function M.crew_ammo(n, pct, men)
     local places = M.crew_places(n, men)
     local base = n.ammo
     if places ~= 0 and places ~= n.seats then base = round(n.ammo * places / n.seats) end
-    local total = round(base * (1 + (pct or 0) / 100))      -- the page's Math.floor(x + 0.5): round() is the same, and the float32 check sees x
+    -- the page's Math.floor(base * (100 + pct) / 100 + 0.5): whole numbers, half up, an exact .5 the same in float32 (the float32 check sees x)
+    local total = round(base * (100 + (pct or 0)) / 100)
     local each = total
     if places ~= 0 then each = total / places end
     return {places = places, base = base, total = total, each = each, whole = each == floor(each), per = round(each)}

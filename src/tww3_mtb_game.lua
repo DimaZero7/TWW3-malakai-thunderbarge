@@ -19,8 +19,12 @@
 --   game.dismantle(key), game.dismantling(key), game.dismantle_takes(key)   the Dismantle (after CanDismantle; never the hull); the building
 --                                        stands until the turn ends, then the slot's whole building goes (its lower levels with it)
 --   game.dismantle_refund(key)           the gold the game gives back when the dismantled level goes (DismantleRefundAmount; the data's rule)
---   game.blocker()                       the game's own moment the panel gives way to: nil, or 'turn' (another faction's), 'battle', 'dilemma',
---                                        'event', 'panel' (a full-screen panel of the game), 'dialog' (the game's window: dialogue_box)
+--   game.blocker()                       the game's own moment: nil, or 'turn' (another faction's), 'battle', 'dilemma', 'panel' (a modal panel of
+--                                        the game), 'dialog' (the game's window: dialogue_box), and last 'event' (a plain event message on the
+--                                        screen, which the panel opens over: the model's can_open)
+--   game.force_lost()                    nil, or 'wounded' / 'none': Malakai has no military force (the slots cannot be read)
+--   game.crew_fixed()                    nil, or 'memreader': the crew's seats cannot be written (src/tww3_mtb_crew.lua status 'stock: …')
+--   game.malakai_selected()              the player has Malakai selected now (the ui manager's selected character)
 --   game.on(event, fn)                   FactionTurnEnd {turn}; BuildingDemolished {key} (at Malakai's next turn start, before FactionTurnStart);
 --                                        FactionTurnStart {turn}; MilitaryForceBuildingCompleteEvent {building} (after it); CommandResult;
 --                                        CancelAnswered
@@ -149,12 +153,26 @@ ASSUMED.refund_pct = 60
 -- The game's other full-screen panels are not here: opening one closes ours (PanelOpenedCampaign), and a HUD button opens its panel over them
 -- (the horde's own building browser comes back with every selection of Malakai: it must not shut this panel)
 ASSUMED.DILEMMA = 'faction_event_dilemmaevent_feed_target_dilemma_faction'
+-- A dilemma's layouts on the events panel (ui/campaign ui/events.twui.xml: events > event_layouts > dilemma_active / dilemma_treasure): a message
+-- that asks for an answer, found also when CampaignUI's flag does not say so (the panel locks its priority on RequiresResponse, the same file)
+ASSUMED.DILEMMA_LAYOUTS = {'dilemma_active', 'dilemma_treasure'}
 ASSUMED.MODAL_PANELS = {'diplomacy_dropdown', 'popup_pre_battle', 'popup_battle_results', 'settlement_captured', 'waiting_for_players'}
 -- The reads are kept until something changes (a command, the game's events of buildings, points and the turn) and at most this long by
 -- os.clock (s): a change the adapter does not hear (a script's treasury_mod) shows at the latest by then
 ASSUMED.cache_seconds = 0.25
 
 -- ---------------- the campaign ----------------
+-- his character (any: with or without a force)
+local function character()
+    local f = cm:get_faction(FACTION)
+    if not f or f:is_null_interface() then return nil end
+    local cl = f:character_list()
+    for i = 0, cl:num_items() - 1 do
+        local c = cl:item_at(i)
+        if c:character_subtype_key() == SUBTYPE then return c end
+    end
+    return nil
+end
 local function malakai()
     local f = cm:get_faction(FACTION)
     if not f or f:is_null_interface() then return nil end
@@ -588,19 +606,58 @@ function Game.new(config)
         local ok, v = pcall(function() local u = find_uicomponent(core:get_ui_root(), name); return u and u:VisibleFromRoot() end)
         return ok and v and true or false
     end
+    local function dilemmaShown()
+        for _, name in ipairs(ASSUMED.DILEMMA_LAYOUTS) do
+            local ok, v = pcall(function() local u = find_uicomponent(core:get_ui_root(), 'events', 'event_layouts', name); return u and u:VisibleFromRoot() end)
+            if ok and v then return true end
+        end
+        return false
+    end
     function G.blocker()
         local function try(fn) local ok, v = pcall(fn); return ok and v end
         if try(function() return cm:is_local_players_turn(true) == false end) then return 'turn' end
         if try(function() return cm:is_processing_battle() end) or try(function() return cm:model():pending_battle():is_active() end) then return 'battle' end
-        if try(function() return CampaignUI.DoesEventTypeRequireResponse(ASSUMED.DILEMMA) end) then return 'dilemma' end
+        if try(function() return CampaignUI.DoesEventTypeRequireResponse(ASSUMED.DILEMMA) end) or dilemmaShown() then return 'dilemma' end
         local uim = try(function() return cm:get_campaign_ui_manager() end)
         if uim then
-            if try(function() return uim:is_event_panel_open() end) then return 'event' end
             for _, name in ipairs(ASSUMED.MODAL_PANELS) do
                 if try(function() return uim:is_panel_open(name) end) and visible(name) then return 'panel' end
             end
         end
         if ASSUMED.dialog(nil) then return 'dialog' end
+        -- last: a plain event message (lib_campaign_ui.lua is_event_panel_open: the manager's flag and the events panel visible). The panel opens
+        -- over it and hides it while it is open (src/tww3_mtb_ship_screen.lua), as the game's full-screen panels do (run 20261115-102045 B.2 stock)
+        if uim and try(function() return uim:is_event_panel_open() end) then return 'event' end
+        return nil
+    end
+    -- Malakai without his force: wounded (run 20261104-191708: wound_character -> wounded=true force=false, a turn later the same) or none for
+    -- another reason; nil while he has it, also when the faction has no Malakai at all (nothing of the panel is his then)
+    function G.force_lost()
+        local ok, v = pcall(function()
+            local c = character()
+            if not c or c:has_military_force() then return nil end
+            local okw, w = pcall(function() return c:is_wounded() end)
+            return (okw and w) and 'wounded' or 'none'
+        end)
+        if ok then return v end
+        return nil
+    end
+    -- The crew's seats cannot be written: the crew module stands on the stock crew (its status 'stock: <reason>', src/tww3_mtb_crew.lua report:
+    -- memreader Plus missing, its patterns not matching this version of the game)
+    function G.crew_fixed()
+        local c = _G.tww3_mtb_crew
+        if c and ssub(tostring(c.status), 1, 5) == 'stock' then return 'memreader' end
+        return nil
+    end
+    -- the player has Malakai selected (the game's ui manager, lib_campaign_ui.lua get_char_selected_cqi); nil when the game does not say
+    function G.malakai_selected()
+        local ok, v = pcall(function()
+            local sel = cm:get_campaign_ui_manager():get_char_selected_cqi()
+            local c = character()
+            if sel == nil or not c then return nil end
+            return tostring(sel) == tostring(c:command_queue_index())
+        end)
+        if ok then return v end
         return nil
     end
 
@@ -623,6 +680,12 @@ function Game.new(config)
     core:add_listener('tww3_mtb_ship_game_turn', 'FactionTurnStart', ours, function()
         invalidate()
         inTurn = true
+        -- without his force the slots cannot be read: the marks wait for it (a dismantle is never told gone because nothing could be read)
+        if G.force_lost() then
+            if #marks > 0 then log('turn start without Malakai\'s force: ' .. #marks .. ' dismantle marks kept') end
+            emit('FactionTurnStart', {turn = G.turn()})
+            return
+        end
         -- the dismantles of the turn that ended: gone now (or not: logged, the mark dropped all the same)
         local was = marks
         marks = {}

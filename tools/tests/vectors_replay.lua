@@ -161,6 +161,8 @@ return function(Ship, CM, Fake)
         elseif act == 'script_remove' then return tostring(game.script_remove(k))
         elseif act == 'drop_locked' then return tostring(M.drop_locked())
         elseif act == 'crew_pays' then game.set_crew_pays(a.pays); return ''
+        elseif act == 'force' then game.set_force_lost(a.lost); return ''
+        elseif act == 'crew_fixed' then game.set_crew_fixed(a.why); return ''
         elseif act == 'debug_build' then M.debug_build_to(k); return ''
         elseif act == 'game_dismantle' then return tostring(game.dismantle(k))
         elseif act == 'chosen_old' then M.set_crew_chosen_silently(true); return ''

@@ -85,13 +85,14 @@ export const WORDS = {
 // Switches of the screen's look for the author to judge, the same on the page and in the mod (cfg.options)
 export const OPTIONS = {
     // a slot that only lacks gold or development points: its price plate dimmed and a muted red rim kept on it (the refused click's red frame at
-    // short_slot_rim of 255), instead of the red number alone. Off: the game's own look
-    short_slot_marked: false,
+    // short_slot_rim of 255), instead of the red number alone. Off: the game's own look. On by default (decided 27.11.2026 by the author's delegation)
+    short_slot_marked: true,
     short_slot_rim: 110,
     short_slot_plate: 140,      // the dimmed price plate's opacity of 255
     // the crew's choice: the card of the kind ordered for the turn's start in a frame of its own (the selected frame in the green of the game's
     // recruitment banner turns_banner_queued.png and of a link the hovered slot opens), beside the selected frame of who stands now. Off: the game's
-    // own look (the hourglass banner alone). The colour is a picture coloured in advance in the game (tools/ship_ui.py TINTS)
-    order_frame: false,
+    // own look (the hourglass banner alone). The colour is a picture coloured in advance in the game (tools/ship_ui.py TINTS). On by default
+    // (decided 27.11.2026 by the author's delegation)
+    order_frame: true,
     order_frame_colour: [145, 231, 50],
 };

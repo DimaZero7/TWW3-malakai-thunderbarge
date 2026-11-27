@@ -5,6 +5,8 @@
 -- and the secondary pool is emptied. Every 100 ms of battle time this module counts the group's new projectiles from the game's list
 -- (the shooter tells the man, the man tells the group). When a group has none left, one byte in its row moves it to the empty pool: the
 -- game itself says those men have no ammunition, the others go on. Lua restarts with each battle, so a new battle starts full.
+-- Malakai's rifle at the rail (the new panel) is a group of its own, 'malakai' (tools/crew_options.py malakai_rows): his shots are counted there,
+-- never as the riflemen's, and each of the two runs dry on its own. The unit's one ammunition bar shows the sum, his included.
 --
 -- Anything unexpected (no memreader Plus, a pattern gone after a patch, something that does not look right): the stock pools and bytes
 -- are put back or never changed, the reason goes once to the log. Nothing is allocated in the game and no game code is changed.
@@ -196,11 +198,14 @@ local function attach(unit)
             local known = weapon_of[key]
             if not known then error('a man with the weapon ' .. key .. ' that is not ours') end
             local name = mr.read_string(mr.read_pointer(seat, SEAT_NAME), 0)
-            if CONFIG.seat_group[name] ~= known.group then error('seat ' .. name .. ' with a weapon of ' .. known.group) end
+            -- a group's own seats (Malakai's rifle at the rail: a group of its own on a rifle seat) or the seats of its crew group
+            local own_seat = known.spec.seats and known.spec.seats[name]
+            if not own_seat and CONFIG.seat_group[name] ~= known.group then error('seat ' .. name .. ' with a weapon of ' .. known.group) end
             local group = found_groups[known.group]
             if group and group.option ~= known.option then error('two options in ' .. known.group) end
             if not group then
-                local ammo = math.max(1, math.floor(known.spec.ammo * scale * cargo + 0.5))
+                -- cargo false: not the barge's hold (Malakai's own rifle); the game's effects on the unit (scale) reach every group
+                local ammo = math.max(1, math.floor(known.spec.ammo * scale * (known.spec.cargo == false and 1 or cargo) + 0.5))
                 group = {option = known.option, ammo = ammo, start = ammo, shots = 0, rows = {}, after_dry = 0}
                 for _, row_spec in ipairs(known.spec.rows) do
                     local pointer = weapon_row(tables.missile_weapons, row_spec.key)

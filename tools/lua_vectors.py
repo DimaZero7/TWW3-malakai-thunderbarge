@@ -40,27 +40,20 @@ MODULES = ["tww3_mtb_crew_model.lua", "tww3_mtb_ship.lua"]
 # The places where float32 rounds a fraction and why that cannot change an answer: (chunk, local) -> reason. A new place fails the run until
 # it is understood and listed here; the --nudge passes are the evidence for the reasons.
 ROUNDING = {
-    ("tww3_mtb_crew_model.lua", "round", "x"): "round(x): x is a percent or an ammo count made with fractional multipliers ((mult - 1) * 100, "
-                                               "base * (1 + pct / 100)); whole after it, and the edge check (kind edge) shows when x lies within "
-                                               "float32 reach of the .5 edge",
-    ("tww3_mtb_crew_model.lua", "apply_pct", "v"): "apply_pct: v = base * (1 + pct / 100), rounded (to whole, to tenths for reload) before anyone reads it",
+    ("tww3_mtb_crew_model.lua", "round", "x"): "round(x): x is a percent made of a fractional multiplier ((mult - 1) * 100), a share of the "
+                                               "ammo (ammo * places / seats) or a whole times (100 + pct) / 100; whole after it, and the edge check "
+                                               "(kind edge) shows when x lies within float32 reach of the .5 edge",
     ("tww3_mtb_crew_model.lua", "apply_pct", "(*temporary)"): "apply_pct reload: tenths (11.7) are no float32; the number is compared as float32, "
                                                               "written by num() to 6 digits (the same text from the float)",
     ("tww3_mtb_crew_model.lua", "crew_ammo", "each"): "crew_ammo: each = total / places is read only as whole-or-not and rounded (per)",
     ("unit", "", "apply_pct"): "apply_pct reload: as above",
     ("unit", "", "ammo"): "crew_ammo each: as above",
 }
-# Edges known and open: the page's own rule, not the port, rounds a true .5 by the error of a double; the game's float32 errs elsewhere.
-# (caller chunk, text of the calling line) -> what differs. Reported on every run, not failed: the fix is the author's decision (it changes
-# the page too). A float32 emulation of the same steps (struct, Python) gave the game's numbers below.
-OPEN_EDGES = {
-    ("tww3_mtb_crew_model.lua", "local total = round(base * (1 + (pct or 0) / 100))"):
-        "crew_ammo total at an exact .5 (base * (100 + pct) / 100): page / game 1450 +5% 1523 / 1522, 1450 +15% 1667 / 1668, 210 +5% 221 / 220, "
-        "210 +15% 241 / 242 (341 +50%, 143 +50% agree). Fix for both page and Lua: round(base * (100 + pct) / 100), exact in both (integers)",
-    ("tww3_mtb_crew_model.lua", "if kind == 'reload' then return round(v * 10) / 10 end"):
-        "apply_pct reload 16.6 +25%: truly 207.5, so the representation error decides: the game's float32 16.6 (16.6000004) gives 208 = 20.8 "
-        "as the page, but 4 float32 steps lower gives 20.7 (--nudge -4). Fix: round(base * (100 + pct) / 10) / 10 on whole tenths of base",
-}
+# Edges known and open: the page's own rule, not the port, rounding a true .5 otherwise than the game's float32. (caller chunk, text of the calling
+# line) -> what differs; reported on every run, not failed. None since 27.11.2026: the ammunition (crew_ammo) and the numbers with a bonus
+# (apply_pct) round half up on whole numbers (base * (100 + pct), whole tenths of the reload), exact in a double and in float32 alike; the four
+# numbers of the old rule that moved by 1: page 1450 +15% 1667 -> 1668, 210 +15% 241 -> 242; game 1450 +5% 1522 -> 1523, 210 +5% 220 -> 221.
+OPEN_EDGES = {}
 SOURCES = {}
 
 

@@ -2,6 +2,7 @@
 // itself (the end turn button, the turn, the event feed). Flags in the address: ?full=1 shows the whole guns chain and the demolish button; ?k=1 draws the
 // game's screen at a fixed scale instead of fitting it; ?steps=order,end_turn and ?view=port act at load (see the end of main); ?parts=all shows every detail as built,
 // ?hull=stock the stock hull (export with --stock); ?stage=barge the base barge with the guns' first building (default: the bare timber).
+// ?crew=fixed: the game without memreader Plus (the crew's seats cannot be written: the crew's choice refuses with the reason).
 // Two modes, switched in the bar: «Игра», the game's screen with the tree of buildings of web/data/tree_design.json, and «Конструктор», the editor of
 // that file (web/js/constructor.js). ?mode=constructor or ?mode=game at load; otherwise the last mode used. ?tree=blueprint: the old tree of
 // blueprint.json in place of the file's.
@@ -203,7 +204,10 @@ async function main() {
         parts = Object.entries(blueprint.parts).filter(([, spec]) => spec.model);
         for (const [, spec] of parts) if (!viewer.models[spec.model.part] && !(viewer.pending ||= new Set()).has(spec.model.part) && viewer.pending.add(spec.model.part)) viewer.load(spec.model.part, `/build/models/${spec.model.part}.gltf`).then(() => { if (G) setParts(); }).catch(e => console.error(e));
         const levels = design ? {...T.gameData(linkParts(JSON.parse(JSON.stringify(design))), data), army_units: Object.fromEntries((catalog.army_units || []).map(u => [u.key, u])), parts_all: partsInfo} : data;
-        const game = new GameSim(levels, {...sim, ...(stage.built ? {built: stage.built} : {}), ...(stage.demolish_mode ? {demolish: stage.demolish_mode} : {})});
+        // ?crew=fixed: the crew's seats cannot be written (the game without memreader Plus); ?force=wounded: Malakai without his force (the model's
+        // force_lost: the panel refuses to open in the game; the page shows it all the same)
+        const game = new GameSim(levels, {...sim, ...(stage.built ? {built: stage.built} : {}), ...(stage.demolish_mode ? {demolish: stage.demolish_mode} : {}),
+            ...(flags.crew === 'fixed' ? {crew_fixed: 'memreader'} : {}), ...(flags.force ? {force_lost: flags.force} : {})});
         const M = makeBuildings(levels, game, blueprint.parts);
         for (const a of blueprint.crew_areas || []) if (a.words) M.words[a.group] = a.words;
         if (!design) {

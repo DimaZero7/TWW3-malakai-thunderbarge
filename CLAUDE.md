@@ -47,8 +47,8 @@
 
 **Перед боем проверить все три:**
 - нет запущенного `Warhammer3.exe` в `tasklist`: это главная защита, потому что замок ставят не все запуски;
-- нет `TWW3-batle-ai/build/steps/probe_game.lock`;
-- нет `TWW3-batle-ai/build/steps/HUMAN_PLAYING`.
+- нет `TWW3-batle-ai/state/probe_game.lock`;
+- нет `TWW3-batle-ai/state/HUMAN_PLAYING`.
 
 Если нужна видеокарта, проверить ещё `TWW3-batle-ai/build/gpu-train.lock` и `docker ps`.
 

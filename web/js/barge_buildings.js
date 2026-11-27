@@ -412,6 +412,20 @@ export function makeBuildings(data, game, parts) {
         return list.find(r => stands(r)) || list.sort((a, b) => cheap(a) - cheap(b))[0] || null;
     };
     const stateOf = g => crew[g] || {standing: emptyOf(g), order: null};
+    // What of the ship works now (docs/design/port-to-game.md, stage 4). GAME: the adapter's force_lost(): Malakai has no force (wounded: the game
+    // takes his army away, run 20261104-191708 «wounded=true force=false»): 'wounded' | 'none' | null; crew_fixed(): the crew's seats cannot be
+    // written (memreader Plus missing or not fitting this version of the game: the crew module stands on the stock crew): 'memreader' | null.
+    // The page's game has neither unless asked (the vectors' force / crew_fixed, the page's ?force=wounded / ?crew=fixed).
+    M.NO_FORCE = {wounded: 'Малакай ранен и его войска нет: постройки и экипаж барки снова будут доступны, когда он вернётся.',
+                  none: 'У Малакая нет войска: постройки и экипаж барки будут доступны, когда оно появится.'};
+    M.CREW_FIXED = {memreader: 'Экипаж не меняется: нужен мод memreader Plus (он не подключён или не подходит к этой версии игры). В бою на барке стоковый экипаж.'};
+    // the turn's line when orders of the crew wait for the seats; the crew's choice's foot line (one line: the whole reason in its tooltip)
+    M.CREW_WAITS = 'Заказ экипажа ждёт: без мода memreader Plus экипаж не меняется.';
+    M.CREW_FIXED_FOOT = 'Экипаж не меняется: нужен мод memreader Plus.';
+    M.force_lost = () => (game.force_lost ? game.force_lost() || null : null);
+    M.crew_fixed = () => { const k = game.crew_fixed ? game.crew_fixed() : null; return k ? M.CREW_FIXED[k] || M.CREW_FIXED.memreader : null; };
+    // the crew serves and is paid for: its seats can be written, Malakai has his force, and the adapter says he is on the barge (crew_pays)
+    const crewPays = () => !M.crew_fixed() && !M.force_lost() && (game.crew_pays === undefined || game.crew_pays());
     const ctxOf = g => ({start: emptyOf(g), gold: game.treasury(), hire: o => (data.groups[g].options[o] || {}).hire || 0,
                          unlocked: o => o === emptyOf(g) || (M.crew_place(g) && opens(g, o))});
     M.crew = group => stateOf(group).standing;
@@ -448,10 +462,22 @@ export function makeBuildings(data, game, parts) {
     };
     const notes = {};           // group -> what the last click did
     M.crew_note = group => notes[group] || null;
-    M.crew_preview = (group, option) => { const r = crewModel.click(stateOf(group), option, ctxOf(group)).result; return {kind: r.kind, ...sayResult(group, r, false)}; };
+    // a click that would order a crew while the seats cannot be written: refused with the reason (taking an order back still gives its hire back)
+    M.crew_preview = (group, option) => {
+        const r = crewModel.click(stateOf(group), option, ctxOf(group)).result;
+        const fixed = r.kind === 'ordered' ? M.crew_fixed() : null;
+        return fixed ? {kind: 'fixed', bad: true, text: fixed} : {kind: r.kind, ...sayResult(group, r, false)};
+    };
     M.set_crew = (group, option) => {
         if (!data.groups[group].options[option]) return {ok: false};
         const r = crewModel.click(stateOf(group), option, ctxOf(group));
+        const fixed = r.result.kind === 'ordered' ? M.crew_fixed() : null;
+        if (fixed) {
+            notes[group] = {bad: true, text: fixed};
+            message = fixed;
+            fire();
+            return {ok: false, kind: 'fixed'};
+        }
         crew[group] = r.state;
         game.gold = r.gold;         // GAME: cm:treasury_mod(faction, back - taken)
         notes[group] = sayResult(group, r.result, true);
@@ -489,7 +515,8 @@ export function makeBuildings(data, game, parts) {
     // the same for a building gone without an event the model hears (GAME: the bridge, src/tww3_mtb_crew.lua: after a load, a battle, a turn
     // start), told on the panel's line as the events tell it; true when some crew went
     M.drop_locked = () => {
-        if (!data.tree_rows) return false;
+        // no force: the horde's slots cannot be read, nothing is decided (the bridge does the same, src/tww3_mtb_crew.lua B.lose)
+        if (!data.tree_rows || M.force_lost()) return false;
         const said = dropLocked();
         if (said.length) {
             message = 'Постройки больше нет: ' + said.join('; ') + '.';
@@ -619,7 +646,8 @@ export function makeBuildings(data, game, parts) {
     });
     // the ship as it was when the player ended the turn: the turn's news are told against it (a building stood by a script during the turn, which no
     // event told, is not news of the next turn)
-    game.on('FactionTurnEnd', () => { shipWas = shipNow(); });
+    // (without his force the slots read empty: the ship of the last turn he had one stays the baseline)
+    game.on('FactionTurnEnd', () => { if (!M.force_lost()) shipWas = shipNow(); });
     // The one obvious first step of a fresh campaign, in the game's voice: nothing built, nothing ordered, nothing said yet
     // Nothing can be ordered and points are what is missing: what the player waits for, in the game's words (local_ru: «Численность этой орды
     // растет со временем», the horde's growth makes the surplus: GrowthThresholdForPoint, TurnsUntilNextGrowthPoint). null otherwise
@@ -666,19 +694,27 @@ export function makeBuildings(data, game, parts) {
         const tops = goingTops();
         const fx = afterDismantles(tops);
         const refund = tops.reduce((s, r) => s + M.refund(r.key), 0);
-        const pays = game.crew_pays === undefined || game.crew_pays();
+        const pays = crewPays();
         const upkeep = !pays ? 0 : tops.length ? Object.keys(data.groups).reduce((s, g) => s + upkeepOf(g, fx.next[g]), 0) : M.crew_upkeep_next();
         return {refund, back: fx.back, upkeep, net: refund + fx.back - upkeep};
     };
     // The game's own moments the panel gives way to, as the game's full-screen panels do (GAME: the adapter's blocker(): another faction's turn,
-    // a battle pending or being fought, a dilemma waiting for its answer, an event message, a panel or a window of the game on the screen; the
-    // page's game: its modal, set by the vectors): the panel cannot be opened then and closes itself when one comes. The reasons in the game's
-    // words where it has them (local_ru: campaign_localised_strings_string_MPC_cannot_construct_not_your_turn, rituals_ritual_status_blocked_pending_battle)
+    // a battle pending or being fought, a dilemma waiting for its answer, a modal panel or a window of the game on the screen; the page's game:
+    // its modal, set by the vectors): the panel cannot be opened then and closes itself when one comes. The reasons in the game's words where it
+    // has them (local_ru: campaign_localised_strings_string_MPC_cannot_construct_not_your_turn, rituals_ritual_status_blocked_pending_battle).
+    // A plain event message ('event': an incident, a building's news; no answer asked) is not one of them: the game's own full-screen panels open
+    // over it (run 20261115-102045-crew_hire, B.2 stock: the technology panel opened and hid the message, it came back when the panel closed), and
+    // so does this one (decided 27.11.2026): {ok: true, under: 'event'}, the screen hides the message while the panel is open
+    // (src/tww3_mtb_ship_screen.lua). Without his force (M.force_lost) the panel has nothing to show: refused with the reason, as the game has no
+    // horde panel without a horde.
     M.BLOCKED = {turn: 'Недоступно во время хода другой фракции.', battle: 'Недоступно, пока ведется битва.', dilemma: 'Сначала примите решение по дилемме.',
-                 event: 'Сначала закройте сообщение о событии.', panel: 'Сначала закройте окно игры.', dialog: 'Сначала ответьте в окне игры.'};
+                 panel: 'Сначала закройте окно игры.', dialog: 'Сначала ответьте в окне игры.'};
     M.can_open = () => {
         const kind = game.blocker ? game.blocker() : null;
-        return kind ? {ok: false, kind, why: M.BLOCKED[kind] || M.BLOCKED.panel} : {ok: true};
+        if (kind && kind !== 'event') return {ok: false, kind, why: M.BLOCKED[kind] || M.BLOCKED.panel};
+        const lost = M.force_lost();
+        if (lost) return {ok: false, kind: 'force', why: M.NO_FORCE[lost] || M.NO_FORCE.none};
+        return kind ? {ok: true, under: kind} : {ok: true};
     };
     M.first_step = () => {
         if (message) return null;
@@ -689,20 +725,23 @@ export function makeBuildings(data, game, parts) {
         return M.status(first.key).state === 'open' ? `Закажите первую постройку — «${first.name}».` : `Первая постройка — «${first.name}». ${M.reason(first.key)}`;
     };
     game.on('FactionTurnStart', () => {
-        // the orders go in (M.carry_out), then the upkeep of what stands now is taken (M.pay_upkeep)
-        const came = [];
+        // the orders go in (M.carry_out), then the upkeep of what stands now is taken (M.pay_upkeep). Not while the seats cannot be written or
+        // Malakai has no force: the orders wait (their hire held, a click takes one back), nothing is paid
+        const came = [], held = !!(M.crew_fixed() || M.force_lost());
+        let waits = false;
         for (const g of Object.keys(crew)) {
             if (!crew[g].order) continue;
+            if (held) { waits = true; continue; }
             crew[g] = crewModel.turn(crew[g]);
             delete notes[g];
             came.push(crew[g].standing === emptyOf(g) ? M.crew_words(g).left : `${nameOf(g, crew[g].standing)} ${M.crew_words(g).came}`);
         }
         // no upkeep while the crew cannot serve (GAME: the adapter's crew_pays, Malakai on foot, the places not written; the page's game has none)
-        const upkeep = (game.crew_pays === undefined || game.crew_pays()) ? M.crew_upkeep() : 0;
+        const upkeep = crewPays() ? M.crew_upkeep() : 0;
         game.gold -= upkeep;        // GAME: cm:treasury_mod; the page lets the treasury go below zero
         let crewLine = [came.length ? came.join('; ') : '', upkeep ? `содержание экипажа: ${upkeep} золота` : ''].filter(Boolean).join(', ');
         crewLine = crewLine ? crewLine[0].toUpperCase() + crewLine.slice(1) + '.' : null;
-        message = [goneText(), crewLine, M.waiting()].filter(Boolean).join(' ') || null;
+        message = [goneText(), crewLine, waits && M.crew_fixed() ? M.CREW_WAITS : '', M.waiting()].filter(Boolean).join(' ') || null;
         gone = [];
         turnLine = message ? {turn: game.turn, text: message} : null;
         told(false);

@@ -165,7 +165,9 @@ local function range_now(group, row)
 end
 
 local function ammo_now(row)
-    return math.floor((row.numbers or {}).ammo * crew().ammo_mod() + 0.5)
+    -- the new panel's rule (web/js/crew_model.mjs crewAmmo): the bonus in whole per cent, half up on whole numbers
+    local pct = math.floor((crew().ammo_mod() - 1) * 100 + 0.5)
+    return math.floor((row.numbers or {}).ammo * (100 + pct) / 100 + 0.5)
 end
 
 local function tooltip(row, locked_by, spent, need_text, hire, poor)
@@ -556,17 +558,20 @@ function M.refresh_button()
         ring:Layout()
     end
     local why, open, waits = M.blocked(), ui ~= nil, cm:get_saved_value(NEW) == true
+    local about = 'Кто стоит на барке: стрелки, пушки, купола, люки, палуба. Открытые постройками варианты выбираются здесь.'
     if M.NEW_SHIP_PANEL then
-        -- the new screen: inactive while the game's own moment is up; the mark while the turn's report or something new waits unseen
+        -- the new screen: inactive while the game's own moment is up (or Malakai has no force), with the reason; the mark while the turn's report
+        -- or something new waits unseen; what does not work while the panel does (the crew's seats not writable) said under its name
         local s = ship_screen()
         local st = s and s.button_state() or {}
         why, open, waits = st.why, s and s.is_open() or false, st.mark == true
+        about = 'Постройки и экипаж барки.' .. (st.note and ('\n' .. st.note) or '')
     end
     b:SetVisible(true)
     if not open then b:SetState(why and 'inactive' or 'active') end
     local mark = find_uicomponent(b, 'alert')
     if mark then mark:SetVisible(not why and not open and waits) end
-    b:SetTooltipText(TOOLTIP_TITLE .. '\n' .. (why or 'Кто стоит на барке: стрелки, пушки, купола, люки, палуба. Открытые постройками варианты выбираются здесь.'), true)
+    b:SetTooltipText(TOOLTIP_TITLE .. '\n' .. (why or about), true)
 end
 
 function M.describe()
@@ -678,14 +683,18 @@ M.start = guarded(function()
     -- the new screen's button follows the game's moments as the stock buttons do: looked at again a moment after each (the game's ui manager
     -- notes a panel in the same event)
     if M.NEW_SHIP_PANEL then
-        for _, event in ipairs({'PanelOpenedCampaign', 'PanelClosedCampaign', 'PendingBattle', 'BattleCompleted', 'FactionTurnEnd', 'DilemmaChoiceMadeEvent'}) do
+        for _, event in ipairs({'PanelOpenedCampaign', 'PanelClosedCampaign', 'PendingBattle', 'BattleCompleted', 'FactionTurnEnd', 'DilemmaChoiceMadeEvent',
+                                'CharacterTurnStart', 'CharacterCreated', 'CharacterConvalescedOrKilled'}) do
             core:add_listener('tww3_mtb_crew_ui_moment', event, true, function()
                 core:get_tm():real_callback(guarded(M.refresh_button), 100, 'mtb_crew_button_moment')
             end, true)
         end
     end
     -- The tree opens on the mouse, without any event of its own: looked at twice a second while the horde's slots are on the screen, by name only.
-    core:get_tm():repeat_real_callback(guarded(M.watch_tree), 500, 'mtb_crew_tree_watch')
+    -- Not with the new screen: the stock horde tab is hidden there (src/tww3_mtb_ship_screen.lua, stage 4), and its walk over the horde's slots
+    -- (ChildCount / Find) is what broke the game's bindings (runs/20261104-191037)
+    pcall(function() core:get_tm():remove_real_callback('mtb_crew_tree_watch') end)
+    if not M.NEW_SHIP_PANEL then core:get_tm():repeat_real_callback(guarded(M.watch_tree), 500, 'mtb_crew_tree_watch') end
     core:add_listener('tww3_mtb_crew_ui_click', 'ComponentLClickUp', function(context)
         local id = context.string
         return id == BUTTON or id == CLOSE or id == PANEL or string.sub(id, 1, #PLATE) == PLATE or string.sub(id, 1, #ROW) == ROW or string.sub(id, 1, #ZONE) == ZONE

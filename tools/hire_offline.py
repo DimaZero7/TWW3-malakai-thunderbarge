@@ -8,7 +8,9 @@ The cases «new panel» run with src/tww3_mtb_crew_ui.lua's switch on and the sc
 the model, the seats follow the model's saved state, Malakai stands at the rail (docs/design/port-to-game.md 8.6). With the model itself:
 py -3.10 tools/crew_bridge_offline.py.
 Malakai's seats are checked by the MODEL their rows show (tools/seat_models.py), not by the rows' names; --break swap_models swaps the variants of
-his rail rows and the helm crew's row in the read tables to show that check failing.
+his rail rows and the helm crew's row in the read tables to show that check failing. He shoots at the rail (the author, 27.11.2026): his rail rows
+carry his own rifle as a missile weapon on a table that fires with it in the hands, the helm's crew row none (tools/seat_models.py fire_problems);
+--break no_rail_weapon takes his rail rows' weapon away in the read tables to show that check failing.
 """
 import json
 import sys
@@ -56,9 +58,14 @@ def key(short):
 FILES, _ = pfh5.read_pack(PACK.read_bytes())
 SRC = FILES[f"script{SEP}campaign{SEP}mod{SEP}tww3_mtb_crew.lua"].decode("utf-8")
 # the model each of the pack's seat rows shows (tools/seat_models.py; the game's own definitions are not read here: a stock one is unknown)
-TABLES = seat_models.pack_tables(FILES, json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")))
-if "--break" in sys.argv and sys.argv[sys.argv.index("--break") + 1:][:1] == ["swap_models"]:     # the model check must catch it
+LAYOUTS = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")) | json.loads((REPO / "data" / "weapon_layouts.json").read_text(encoding="utf-8"))
+TABLES = seat_models.pack_tables(FILES, LAYOUTS, ("battle_personalities", "variants", "battle_entity_stats", "missile_weapons"))
+RAIL = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]
+BROKEN = sys.argv[sys.argv.index("--break") + 1:][:1] if "--break" in sys.argv else []
+if BROKEN == ["swap_models"]:     # the model check must catch it
     seat_models.swap_malakai_variants(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"], "mtb_bp_helm_crew")
+if BROKEN == ["no_rail_weapon"]:     # the fire check must catch it
+    seat_models.break_rail_weapon(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"])
 MODELS = seat_models.seat_models(FILES, TABLES)
 failed = 0
 
@@ -275,6 +282,10 @@ def malakai_where(run, side):
         f"{mk.helm_seat}: {helm and (helm['variant'], seat_models.short(helm['figure']))}, not a crew dwarf at the wheel"
     others = sorted(seat for seat, m in models.items() if m and m["malakai"] and seat != mk.seats[side])
     assert not others, f"Malakai's body also on {others}"
+    # the rows written to his seat and the helm: he fires his own rifle, the helm's crew does not
+    plan = run("return tww3_mtb_crew.seat_plan()")
+    fire = seat_models.fire_problems(TABLES, {"rows": {side: plan[mk.seats[side]]}, "helm_crew": plan[mk.helm_seat]}, MODELS, RAIL["weapon"]["key"])
+    assert not fire, "; ".join(fire)
 
 
 def new_malakai_seat(run):
@@ -327,5 +338,4 @@ case("new panel: the seats get the model's standing crew; its empty bay is the p
 case("new panel: set() refuses a place of the panel, not the pub", new_set_refuses, new_panel=True)
 case("new panel: Malakai at the rail of his side, a crew dwarf at the helm; back at the helm when switched off", new_malakai_seat, new_panel=True)
 print("failed:", failed)
-sys.exit(1 if failed else 0)
 sys.exit(1 if failed else 0)

@@ -50,9 +50,13 @@ export class GameSim {
         // the share of a level's price the game gives back when its dismantled building goes (the game's data: campaign_variables
         // building_dismantle_recoup_multiplier_when_full_health 0.6; run 20261115-065150: +600 for a level of 1000), in per cent
         this.refundPct = sim.dismantle_refund ?? 60;
-        // a moment of the game the panel gives way to (GAME: the adapter's blocker()): null, or 'turn' | 'battle' | 'dilemma' | 'event' | 'panel' |
-        // 'dialog'. The page has none of them; the vectors set it (modal)
+        // a moment of the game (GAME: the adapter's blocker()): null, or 'turn' | 'battle' | 'dilemma' | 'event' | 'panel' | 'dialog' ('event': a
+        // plain event message, which the panel opens over). The page has none of them; the vectors set it (modal)
         this.modal = null;
+        // GAME: the adapter's force_lost (Malakai without his force: 'wounded' | 'none') and crew_fixed (the crew's seats cannot be written:
+        // 'memreader'); null on the page unless asked (sim.force_lost / sim.crew_fixed; the vectors' force and crew_fixed)
+        this.forceLost = sim.force_lost || null;
+        this.crewFixed = sim.crew_fixed || null;
         this.listeners = {};
         this.levels = {};
         for (const row of data.hull) this.levels[row.key] = row;
@@ -171,6 +175,10 @@ export class GameSim {
 
     // GAME: the game's own moment that takes the screen (another faction's turn, a battle, a dilemma, an event, its panel or window), or null
     blocker() { return this.modal; }
+    // GAME: Malakai's character without a military force (character:has_military_force() false; is_wounded() true: 'wounded')
+    force_lost() { return this.forceLost; }
+    // GAME: the crew module's status 'stock: …' (src/tww3_mtb_crew.lua: memreader Plus missing or its patterns not matching)
+    crew_fixed() { return this.crewFixed; }
 
     // GAME: what the game gives back when the dismantled level goes: BuildingSlotList.At(n).BuildingContext.DismantleRefundAmount (the adapter;
     // the data's rule when it does not answer): the share of the level's own price, rounded down. guess: of the level's price, not the line's

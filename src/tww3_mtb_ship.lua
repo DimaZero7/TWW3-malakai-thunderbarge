@@ -670,6 +670,28 @@ function Ship.make(config, game, crewModel)
         return ssort(list, function(a, b) return cheap(a) < cheap(b) end)[1]
     end
     local function stateOf(g) return crew[g] or {standing = emptyOf(g), order = nil} end
+    -- what of the ship works now (barge_buildings.js; docs/design/port-to-game.md, stage 4): the adapter's force_lost() ('wounded' | 'none' | nil:
+    -- Malakai has no force) and crew_fixed() ('memreader' | nil: the crew's seats cannot be written)
+    M.NO_FORCE = {wounded = 'Малакай ранен и его войска нет: постройки и экипаж барки снова будут доступны, когда он вернётся.',
+                  none = 'У Малакая нет войска: постройки и экипаж барки будут доступны, когда оно появится.'}
+    M.CREW_FIXED = {memreader = 'Экипаж не меняется: нужен мод memreader Plus (он не подключён или не подходит к этой версии игры). В бою на барке стоковый экипаж.'}
+    M.CREW_WAITS = 'Заказ экипажа ждёт: без мода memreader Plus экипаж не меняется.'
+    M.CREW_FIXED_FOOT = 'Экипаж не меняется: нужен мод memreader Plus.'
+    function M.force_lost()
+        if not game.force_lost then return nil end
+        local v = game.force_lost()
+        if truthy(v) then return v end
+        return nil
+    end
+    function M.crew_fixed()
+        local k = game.crew_fixed and game.crew_fixed() or nil
+        if not truthy(k) then return nil end
+        return M.CREW_FIXED[k] or M.CREW_FIXED.memreader
+    end
+    -- the crew serves and is paid for: its seats can be written, Malakai has his force, the adapter says he is on the barge (crew_pays)
+    local function crewPays()
+        return not M.crew_fixed() and not M.force_lost() and (game.crew_pays == nil or game.crew_pays()) and true or false
+    end
     local function ctxOf(g)
         return {start = emptyOf(g), gold = game.treasury(),
                 hire = function(o) return (groups[g].options[o] or {}).hire or 0 end,
@@ -750,8 +772,11 @@ function Ship.make(config, game, crewModel)
     end
     local notes = {}
     function M.crew_note(group) return notes[group] end
+    -- a click that would order a crew while the seats cannot be written: refused with the reason (taking an order back still gives its hire back)
     function M.crew_preview(group, option)
         local r = crewModel.click(stateOf(group), option, ctxOf(group)).result
+        local fixed = r.kind == 'ordered' and M.crew_fixed() or nil
+        if fixed then return {kind = 'fixed', text = fixed, bad = true} end
         local said = sayResult(group, r, false)
         return {kind = r.kind, text = said.text, bad = said.bad}
     end
@@ -759,6 +784,13 @@ function Ship.make(config, game, crewModel)
     function M.set_crew(group, option)
         if not groups[group].options[option] then return {ok = false} end
         local r = crewModel.click(stateOf(group), option, ctxOf(group))
+        local fixed = r.result.kind == 'ordered' and M.crew_fixed() or nil
+        if fixed then
+            notes[group] = {bad = true, text = fixed}
+            message = fixed
+            fire()
+            return {ok = false, kind = 'fixed'}
+        end
         setCrew(group, r.state)
         setGold(r.gold)
         notes[group] = sayResult(group, r.result, true)
@@ -815,7 +847,8 @@ function Ship.make(config, game, crewModel)
     -- the same for a building gone without an event the model hears (the bridge, src/tww3_mtb_crew.lua: after a load, a battle, a turn start),
     -- told on the panel's line as the events tell it; true when some crew went
     function M.drop_locked()
-        if not TREE then return false end
+        -- no force: the horde's slots cannot be read, nothing is decided (the bridge does the same, src/tww3_mtb_crew.lua B.lose)
+        if not TREE or M.force_lost() then return false end
         local said = dropLocked()
         if #said > 0 then
             message = 'Постройки больше нет: ' .. join(said, '; ') .. '.'
@@ -1014,7 +1047,8 @@ function Ship.make(config, game, crewModel)
         fire()
     end)
     -- the ship as it was when the player ended the turn: the turn's news are told against it (a script's building of the turn is no news)
-    game.on('FactionTurnEnd', function() shipWas = shipNow() end)
+    -- (without his force the slots read empty: the ship of the last turn he had one stays the baseline)
+    game.on('FactionTurnEnd', function() if not M.force_lost() then shipWas = shipNow() end end)
     -- the one obvious first step of a fresh campaign: nothing built, nothing ordered, nothing said yet
     -- nothing can be ordered and points are what is missing: what the player waits for, in the game's words (local_ru: «Численность этой орды
     -- растет со временем»; the horde's growth makes the surplus: GrowthThresholdForPoint, TurnsUntilNextGrowthPoint). nil otherwise
@@ -1070,9 +1104,8 @@ function Ship.make(config, game, crewModel)
         local fx = afterDismantles(tops)
         local refund = 0
         for _, r in ipairs(tops) do refund = refund + M.refund(r.key) end
-        local pays = game.crew_pays == nil or game.crew_pays()
         local upkeep = 0
-        if pays then
+        if crewPays() then
             if #tops > 0 then
                 for _, g in ipairs(groupOrder) do upkeep = upkeep + upkeepOf(g, fx.next[g]) end
             else
@@ -1082,12 +1115,17 @@ function Ship.make(config, game, crewModel)
         return {refund = refund, back = fx.back, upkeep = upkeep, net = refund + fx.back - upkeep}
     end
     -- the game's own moments the panel gives way to, as the game's full-screen panels do (the adapter's blocker()): the panel cannot be opened
-    -- then and closes itself when one comes. The reasons in the game's words where it has them
+    -- then and closes itself when one comes. The reasons in the game's words where it has them. A plain event message ('event') is not one of
+    -- them: the game's full-screen panels open over it (run 20261115-102045-crew_hire, B.2 stock), and so does this one ({ok, under = 'event'}: the
+    -- screen hides the message while it is open; decided 27.11.2026). Without his force: refused with the reason (barge_buildings.js can_open)
     M.BLOCKED = {turn = 'Недоступно во время хода другой фракции.', battle = 'Недоступно, пока ведется битва.', dilemma = 'Сначала примите решение по дилемме.',
-                 event = 'Сначала закройте сообщение о событии.', panel = 'Сначала закройте окно игры.', dialog = 'Сначала ответьте в окне игры.'}
+                 panel = 'Сначала закройте окно игры.', dialog = 'Сначала ответьте в окне игры.'}
     function M.can_open()
         local kind = game.blocker and game.blocker() or nil
-        if kind then return {ok = false, kind = kind, why = M.BLOCKED[kind] or M.BLOCKED.panel} end
+        if kind and kind ~= 'event' then return {ok = false, kind = kind, why = M.BLOCKED[kind] or M.BLOCKED.panel} end
+        local lost = M.force_lost()
+        if lost then return {ok = false, kind = 'force', why = M.NO_FORCE[lost] or M.NO_FORCE.none} end
+        if kind then return {ok = true, under = kind} end
         return {ok = true}
     end
     function M.first_step()
@@ -1101,10 +1139,15 @@ function Ship.make(config, game, crewModel)
         return 'Первая постройка — «' .. first.name .. '». ' .. M.reason(first.key)
     end
     game.on('FactionTurnStart', function()
-        -- the orders go in, then the upkeep of what stands now is taken
+        -- the orders go in, then the upkeep of what stands now is taken. Not while the seats cannot be written or Malakai has no force: the orders
+        -- wait (their hire held, a click takes one back), nothing is paid
         local came = {}
+        local held = (M.crew_fixed() or M.force_lost()) and true or false
+        local waits = false
         for _, g in ipairs(copy(crewKeys)) do
-            if crew[g].order then
+            if crew[g].order and held then
+                waits = true
+            elseif crew[g].order then
                 crew[g] = crewModel.turn(crew[g])
                 notes[g] = nil
                 if crew[g].standing == emptyOf(g) then push(came, M.crew_words(g).left)
@@ -1112,7 +1155,7 @@ function Ship.make(config, game, crewModel)
             end
         end
         -- no upkeep while the crew cannot serve (Malakai on foot, the places not written: the adapter's crew_pays; the page's game has none)
-        local upkeep = (game.crew_pays == nil or game.crew_pays()) and M.crew_upkeep() or 0
+        local upkeep = crewPays() and M.crew_upkeep() or 0
         setGold(game.treasury() - upkeep)
         local said = {}
         if #came > 0 then push(said, join(came, '; ')) end
@@ -1122,6 +1165,7 @@ function Ship.make(config, game, crewModel)
         local g = goneText()
         if g then push(parts, g) end
         if s ~= '' then push(parts, upper_first(s) .. '.') end
+        if waits and M.crew_fixed() then push(parts, M.CREW_WAITS) end
         local w = M.waiting()
         if w then push(parts, w) end
         message = #parts > 0 and join(parts, ' ') or nil

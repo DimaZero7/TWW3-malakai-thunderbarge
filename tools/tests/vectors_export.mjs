@@ -149,6 +149,8 @@ function apply(w, a) {
     case 'script_remove': return String(game.script_remove(k));
     case 'drop_locked': return String(M.drop_locked());     // GAME: the bridge's lose (src/tww3_mtb_crew.lua) after a load, a battle, a turn start
     case 'crew_pays': game.crewPays = !!a.pays; return '';
+    case 'force': game.forceLost = a.lost || null; return '';           // GAME: the adapter's force_lost (Malakai wounded, no force)
+    case 'crew_fixed': game.crewFixed = a.why || null; return '';       // GAME: the adapter's crew_fixed (no memreader Plus)
     case 'debug_build': M.debug_build_to(k); return '';
     case 'game_dismantle': return String(game.dismantle(k));
     case 'chosen_old': M.set_crew_chosen_silently(true); return '';
@@ -396,6 +398,76 @@ for (const [inherit, hide, label] of [[true, [], 'II inherits'], [false, [], 'II
     S.run({do: 'modal'});
     S.run({do: 'modal', kind: 'dilemma'});
     S.run({do: 'reload'});
+    add('tests', S);
+}
+{
+    // A.1 (27.11.2026): a plain event message does not keep the panel shut (the game's full-screen panels open over it); a dilemma does; a
+    // message under the open panel changes nothing of the model (an order, the crew)
+    const S = scenario('modal 2: a plain event message: the panel opens over it and works; a dilemma after it shuts it', authorSpec({demolish: stage.demolish_mode}));
+    for (const mk of ['airship_hull_1', 'airship_hull_2', 'beer_hall_1', 'infantry_workshop_1']) S.build(byMod(mk));
+    S.run({do: 'modal', kind: 'event'});
+    S.run({do: 'order', key: byMod('crew_weapons_1')});
+    S.run({do: 'set_crew', group: 'rifles', option: 'quarrellers'});
+    S.run({do: 'modal', kind: 'dilemma'});
+    S.run({do: 'modal', kind: 'event'});
+    S.run({do: 'end_turn'});
+    S.run({do: 'modal'});
+    add('tests', S);
+}
+{
+    // Stage 4: Malakai wounded, his force gone (the game takes the army away: run 20261104-191708). The panel refuses with the reason; the crew's
+    // orders wait and nothing is paid at the turn's start; nothing is decided about the buildings (the slots cannot be read); with the force back
+    // the orders go in
+    const S = scenario('stage4 1: Malakai wounded, no force: the panel refused with the reason, the orders wait, no upkeep, nothing lost', authorSpec({demolish: stage.demolish_mode}));
+    for (const mk of ['airship_hull_1', 'airship_hull_2', 'beer_hall_1', 'infantry_workshop_1']) S.build(byMod(mk));
+    S.run({do: 'set_crew', group: 'rifles', option: 'quarrellers'});
+    S.run({do: 'end_turn'});
+    S.run({do: 'set_crew', group: 'rifles', option: 'pirates'});
+    S.run({do: 'force', lost: 'wounded'});
+    S.run({do: 'drop_locked'});
+    S.run({do: 'end_turn'});
+    S.run({do: 'modal', kind: 'event'});
+    S.run({do: 'force', lost: 'none'});
+    S.run({do: 'modal'});
+    S.run({do: 'force'});
+    S.run({do: 'end_turn'});
+    add('tests', S);
+}
+{
+    // Stage 4: no memreader Plus (the crew's seats cannot be written): the buildings are ordered as ever; a click that would order a crew is
+    // refused with the reason, taking an order back still gives its hire back; orders made before wait at the turn's start, no upkeep
+    const S = scenario('stage4 2: no memreader Plus: the buildings work, the crew cannot be changed, the orders wait', authorSpec({demolish: stage.demolish_mode}));
+    for (const mk of ['airship_hull_1', 'airship_hull_2', 'beer_hall_1', 'infantry_workshop_1']) S.build(byMod(mk));
+    S.run({do: 'set_crew', group: 'rifles', option: 'quarrellers'});
+    S.run({do: 'end_turn'});
+    S.run({do: 'set_crew', group: 'rifles', option: 'pirates'});
+    S.run({do: 'crew_fixed', why: 'memreader'});
+    S.run({do: 'set_crew', group: 'rifles', option: 'empty'});
+    S.run({do: 'order', key: byMod('crew_weapons_1')});
+    S.run({do: 'end_turn'});
+    S.run({do: 'set_crew', group: 'rifles', option: 'quarrellers'});
+    S.run({do: 'set_crew', group: 'rifles', option: 'pirates'});
+    S.run({do: 'reload'});
+    S.run({do: 'crew_fixed', why: 'memreader'});
+    S.run({do: 'end_turn'});
+    S.run({do: 'crew_fixed'});
+    S.run({do: 'set_crew', group: 'rifles', option: 'pirates'});
+    S.run({do: 'end_turn'});
+    add('tests', S);
+}
+{
+    // Stage 4: on foot, the barge not built yet (a fresh campaign): the buildings work, no crew place, nothing to hire; with the barge built
+    // but Malakai not on it (the adapter's crew_pays false) the crew is not paid
+    const S = scenario('stage4 3: on foot: no barge, no crew place; the barge built but Malakai not aboard: no upkeep', authorSpec({demolish: stage.demolish_mode, crew_pays: true}));
+    S.run({do: 'set_crew', group: 'rifles', option: 'quarrellers'});
+    S.run({do: 'order', key: byMod('airship_hull_1')});
+    S.run({do: 'end_turn'});
+    for (const mk of ['airship_hull_2', 'beer_hall_1', 'infantry_workshop_1']) S.build(byMod(mk));
+    S.run({do: 'set_crew', group: 'rifles', option: 'quarrellers'});
+    S.run({do: 'crew_pays', pays: false});
+    S.run({do: 'end_turn'});
+    S.run({do: 'crew_pays', pays: true});
+    S.run({do: 'end_turn'});
     add('tests', S);
 }
 

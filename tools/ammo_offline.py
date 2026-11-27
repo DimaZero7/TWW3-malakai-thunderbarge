@@ -239,6 +239,43 @@ def main():
     w.load()
     check("an empty group has no count", w.get("tww3_mtb_ammo.read().bombs") is None and w.get("mem.bu[0x3d90]") == total - bombs, w.get("mem.bu[0x3d90]"))
 
+    # Malakai's rifle at the rail (ap_crew_right_1, the eighth rifle seat here): a group of its own. His shots are not the riflemen's, the hold's cargo
+    # does not scale his start, and either group runs dry without silencing the other.
+    config = w.lua.execute(config_of(source).replace("local CONFIG =", "return"))
+    rail = config["groups"]["malakai"]["options"]["rail"]
+    his = rail["rows"][1]["key"]
+    w = World(source, STOCK)
+    w.run(f'mem.st_rifles7[0x20] = "{his}"; core = {{svr_load_string = function() return "1.5" end}}')
+    w.load()
+    check("malakai: his own group, his start without the cargo", w.get("tww3_mtb_ammo.read().malakai.start") == rail["ammo"]
+          and w.get("tww3_mtb_ammo.read().rifles.start") == int(rifles * 1.5 + 0.5), w.get("tww3_mtb_ammo.report()"))
+    check("malakai: the pool holds his too", w.get("mem.bu[0x3d90]") == w.get("tww3_mtb_ammo.read().rifles.start") + int(cannons * 1.5 + 0.5)
+          + int(cupolas * 1.5 + 0.5) + int(bombs * 1.5 + 0.5) + rail["ammo"], w.get("mem.bu[0x3d90]"))
+
+    def his_shot(n):
+        w.run(f'S("m{n}", 0xc0, 0); S("m{n}", 0x11c, 0); S("m{n}", 0x20, "rifles7"); S("m{n}", 0x90, "{his}_proj"); table.insert(mem.mgr[0x10], "m{n}");'
+              'mem.bu[0x3d90] = mem.bu[0x3d90] - 1')
+    for n in range(3):
+        his_shot(n)
+    w.fire("rifles", 0, 3)
+    w.tick()
+    check("malakai: his shots are his, not the riflemen's", w.get("tww3_mtb_ammo.read().malakai.shots") == 3 and w.get("tww3_mtb_ammo.read().rifles.shots") == 1,
+          w.get("tww3_mtb_ammo.report()"))
+    check("malakai: the report line keeps him apart", "malakai rail " in w.get("tww3_mtb_ammo.report()") and " shots 3 " in w.get("tww3_mtb_ammo.report()"))
+    w.lua.execute('tww3_mtb_ammo.set_ammo("rifles", 0)')
+    w.tick()
+    check("malakai: the riflemen dry, he is not", w.get(f"mem.{his}[0x30]") is False and w.get("mem.mtb_w_rifles_stock[0x30]") is True)
+    w.lua.execute('tww3_mtb_ammo.set_ammo("rifles", 5); tww3_mtb_ammo.set_ammo("malakai", 1)')
+    his_shot(9)
+    w.tick()
+    check("malakai: he dry, the riflemen are not", w.get(f"mem.{his}[0x30]") is True and w.get("mem.mtb_w_rifles_stock[0x30]") is False, w.get("tww3_mtb_ammo.report()"))
+
+    w = World(source, STOCK)
+    w.run('mem.st_rifles0[0x20] = "' + his + '"')     # his weapon on a seat not his: something is wrong, stock pools
+    w.load()
+    check("malakai: his rifle on another seat: off", w.get("tww3_mtb_ammo.status").startswith("off:") and "seat ap_crew_left_0 with a weapon of malakai" in w.get("tww3_mtb_ammo.status")
+          and w.get("mem.bu[0x3d90]") == 1160, w.get("tww3_mtb_ammo.status"))
+
     print("failed:", check.failed)
     return 1 if check.failed else 0
 

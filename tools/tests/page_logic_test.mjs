@@ -325,13 +325,25 @@ const cost = (M, k) => M.level(k).cost;
     M.set_crew('rifles', 'empty');
     check('report: the next turn has none of it', (game.end_turn(), M.report() === null || !/Снесено/.test(M.report())), M.report());
 }
-// the game's own moments (another faction's turn, a battle, a dilemma, an event, a modal panel, the game's window): the panel cannot be opened then,
-// and says why in the game's words
+// the game's own moments (another faction's turn, a battle, a dilemma, a modal panel, the game's window): the panel cannot be opened then, and
+// says why in the game's words; a plain event message does not keep it shut (27.11.2026: the game's full-screen panels open over it)
 {
     const game = new GameSim(data, {...sim, built: stage.built || sim.built});
     const M = makeBuildings(data, game, stage.parts);
-    const whys = ['turn', 'battle', 'dilemma', 'event', 'panel', 'dialog'].map(k => { game.modal = k; return M.can_open(); });
+    const whys = ['turn', 'battle', 'dilemma', 'panel', 'dialog'].map(k => { game.modal = k; return M.can_open(); });
+    game.modal = 'event';
+    const event = M.can_open();
     game.modal = null;
+    check('modal: a plain event message: open, under the panel', event.ok && event.under === 'event' && !('event' in M.BLOCKED), JSON.stringify(event));
+    // stage 4: Malakai without his force: refused with the reason; the crew's seats not writable: the panel opens, a hire is refused with the reason
+    game.forceLost = 'wounded';
+    const lost = M.can_open();
+    game.forceLost = null;
+    check('stage 4: no force: refused with the reason', !lost.ok && lost.kind === 'force' && lost.why === M.NO_FORCE.wounded, JSON.stringify(lost));
+    game.crewFixed = 'memreader';
+    const kinds = M.crew_options('rifles').map(o => [o.key, M.crew_preview('rifles', o.key).kind]);
+    check('stage 4: no memreader: the panel opens; no kind of the crew can be ordered (the preview says why)', M.can_open().ok && kinds.every(([, k]) => k !== 'ordered'), JSON.stringify(kinds));
+    game.crewFixed = null;
     check('modal: refused in each of the game\'s moments with its reason, open otherwise', whys.every(r => !r.ok && r.why) && M.can_open().ok
         && whys[0].why === 'Недоступно во время хода другой фракции.' && whys[1].why === 'Недоступно, пока ведется битва.', JSON.stringify(whys));
 }

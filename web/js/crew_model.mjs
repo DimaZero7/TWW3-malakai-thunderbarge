@@ -89,7 +89,8 @@ export function crewSources(data, has, standing = has) {
 }
 
 // ---- The ammunition of a crew as the player reads it ----
-// The mod gives a group one whole for a battle (src/tww3_mtb_ammo.lua: the group's ammo times the cargo hold's bonus, rounded floor(x + 0.5)); its
+// The mod gives a group one whole for a battle (src/tww3_mtb_ammo.lua: the group's ammo with the cargo hold's bonus in whole per cent, rounded
+// floor(ammo * (100 + pct) / 100 + 0.5), the rule of crewAmmo below); its
 // places share it. So the group's whole is the true number and the main one; a place's share is told beside it, as «по N» only when it is whole,
 // else «около N». The places are the men who shoot: the riflemen are 11 (Malakai takes the twelfth seat of the deck,
 // docs/design/barge-upgrades-ideas.md, «Место Малакая»), so their whole is 11 places' worth (data/crew_options.json still counts 12 seats: the
@@ -102,7 +103,9 @@ export function crewPlaces(n, men) {
 export function crewAmmo(n, pct = 0, men = 0) {
     const places = crewPlaces(n, men);
     const base = places && places !== n.seats ? Math.round(n.ammo * places / n.seats) : n.ammo;
-    const total = Math.floor(base * (1 + (pct || 0) / 100) + 0.5);
+    // whole numbers, half up, on whole numbers only (base * (100 + pct) is whole: an exact .5 stays .5 in a double and in the game's float32 alike;
+    // base * (1 + pct / 100) put 1450 +15% at 1667.4999… on the page and 1450 +5% at 1522.4999… in the game: decided 27.11.2026)
+    const total = Math.floor(base * (100 + (pct || 0)) / 100 + 0.5);
     const each = places ? total / places : total;
     return {places, base, total, each, whole: Number.isInteger(each), per: Math.round(each)};
 }

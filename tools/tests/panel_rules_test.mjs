@@ -283,7 +283,7 @@ check(`the reason of every locked building names exactly its direct requirements
     const pir = data.groups.rifles.options.pirates, ap = C.crewAmmo(pir.numbers, 0, pir.unit_card.men);
     check('the riflemen count 11 places, as the men on their card (the data still has 12 seats): 11 × 6 = 66, «11 стрелков по 6»', ap.places === 11 && ap.total === 66 && C.ammoShare(ap, 'rifles', 'на стрелка') === '11 стрелков по 6', ap);
     // every pair of numbers a panel shows is consistent, for every kind and bonus: places × share = whole when «по», |whole / places − share| < 0.5 when
-    // «около»; the bonus line «(base → total)» is base × (1 + pct) rounded as the mod rounds
+    // «около»; the bonus line «(base → total)» is base × (100 + pct) / 100 rounded half up on whole numbers, as the mod rounds (27.11.2026)
     const wrong = [];
     for (const [g, grp] of Object.entries(data.groups)) for (const [k, o] of Object.entries(grp.options)) {
         if (!o.numbers || !o.numbers.seats) continue;
@@ -294,11 +294,14 @@ check(`the reason of every locked building names exactly its direct requirements
             if (!m || places !== x.places) { wrong.push(`${g}:${k} +${p}%: «${line}»`); continue; }
             if (m[2] && places * each !== x.total) wrong.push(`${g}:${k} +${p}%: ${places} × ${each} ≠ ${x.total}`);
             if (m[3] && (Number.isInteger(x.total / places) || Math.abs(x.total / places - each) > 0.5)) wrong.push(`${g}:${k} +${p}%: «около ${each}» for ${x.total} / ${places}`);
-            if (x.total !== Math.floor(x.base * (1 + p / 100) + 0.5)) wrong.push(`${g}:${k} +${p}%: ${x.base} → ${x.total}`);
+            if (x.total !== Math.floor(x.base * (100 + p) / 100 + 0.5)) wrong.push(`${g}:${k} +${p}%: ${x.base} → ${x.total}`);
             if (x.places !== (o.unit_card && o.unit_card.men < o.numbers.seats ? o.unit_card.men : o.numbers.seats)) wrong.push(`${g}:${k}: ${x.places} places for ${o.unit_card && o.unit_card.men} men`);
         }
     }
     check('every crew\'s ammunition: the places × the share is the whole («по»), or the share is the nearest whole and marked «около»; the bonus line base → total as the mod rounds', !wrong.length, wrong.slice(0, 6));
+    // the half up on whole numbers: a true .5 goes up on the page as in the game's float32 (base × (1 + pct) put 1450 +15% at 1667,4999… → 1667)
+    const half = [[1450, 15, 1668], [210, 15, 242], [1450, 5, 1523], [210, 5, 221]].filter(([b, p, want]) => C.crewAmmo({ammo: b, seats: 1}, p).total !== want);
+    check('the ammunition rounds a true .5 up: 1450 +15% 1668, 210 +15% 242, 1450 +5% 1523, 210 +5% 221', !half.length, half);
     // the building window's placement: under the title row when it fits, else over it, always inside the screen
     const top = (want, h) => infoTop(want, h, 900, 15, 66, 870);
     check('a building window: under the title row when it fits; its foot inside the panel when it fits there; a taller one over the title row, inside the screen; never cut',

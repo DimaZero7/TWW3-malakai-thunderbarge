@@ -1059,7 +1059,7 @@ function UI.make_panel(env)
             local card = o.unit_card and unitCard(hit, 'card', cx, 0, o.unit_card, group.card_frame or 'gold') or image(hit, 'card', K.LAYOUTS .. 'card_empty.png', cx, 0, K.UNIT_W, K.UNIT_H)
             local slot = {key = o.key, hit = hit, card = card}
             slot.selected = image(card, 'selected', K.D .. 'unit_card_selected.png', 0, 0, K.UNIT_W, K.UNIT_H)
-            -- the author's option (cfg.options.order_frame, off by default): the ordered kind's card in a frame of its own (panel.js)
+            -- the author's option (cfg.options.order_frame, on by default): the ordered kind's card in a frame of its own (panel.js)
             if cfg.options.order_frame then
                 local rgb = cfg.options.order_frame_colour
                 slot.ordered = image(card, 'ordered', K.D .. 'unit_card_selected.png', 0, 0, K.UNIT_W, K.UNIT_H)
@@ -1169,7 +1169,7 @@ function UI.make_panel(env)
             v.markIn = ring('lit_needed', 255, 211, 106)
             v.markOut = ring('lit_opened', 145, 231, 50)
             v.deny = ring('refused', 226, 40, 40)
-            -- the author's option (cfg.options.short_slot_marked, off by default): a slot short only of gold or points keeps a muted red rim
+            -- the author's option (cfg.options.short_slot_marked, on by default): a slot short only of gold or points keeps a muted red rim
             if cfg.options.short_slot_marked then v.shortRim = ring('short', 226, 40, 40); v.shortRim:SetOpacity(cfg.options.short_slot_rim) end
             b.on_enter = function() view.hoverSlot = v; fillInfo(v); placeInfo(v); lightLinks() end
             b.on_leave = function() if view.hoverSlot == v then view.hoverSlot = nil end; lightLinks() end
@@ -1628,8 +1628,11 @@ function UI.make_panel(env)
             end
         end
         if not c.foot then return end
-        local upkeep, nextU = M.crew_upkeep(), M.crew_upkeep_next()
-        c.foot:SetStateText('Содержание экипажа: ' .. str(upkeep) .. ' за ход' .. (nextU ~= upkeep and (', со следующего хода ' .. str(nextU)) or ''))
+        -- the foot: the upkeep; while the crew's seats cannot be written the reason instead, whole in its tooltip (panel.js)
+        local upkeep, nextU, fixed = M.crew_upkeep(), M.crew_upkeep_next(), M.crew_fixed()
+        if fixed then c.foot:SetStateText(M.CREW_FIXED_FOOT)
+        else c.foot:SetStateText('Содержание экипажа: ' .. str(upkeep) .. ' за ход' .. (nextU ~= upkeep and (', со следующего хода ' .. str(nextU)) or '')) end
+        c.foot:SetTooltipText(fixed or '', true)
     end
 
     -- The tab shown: the other's windows that pop up under the mouse go with it

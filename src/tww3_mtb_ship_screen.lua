@@ -7,7 +7,9 @@
 --   local S = <this file>; S.start(load)    load(name) -> the module script/campaign/tww3_mtb/<name>.lua (src/tww3_mtb_crew_ui.lua ship_module)
 --   S.open(), S.close([why]), S.is_open(), S.toggle()      S.open() -> false, why while the game's own moment is up (S.blocked); why: the log's reason
 --   S.blocked()                             why the panel cannot be opened now (the model's words for the game's blocker), nil when it can
---   S.button_state()                        {inactive, mark, why} for the HUD's button (src/tww3_mtb_crew_ui.lua)
+--   S.button_state()                        {inactive, mark, why, note} for the HUD's button (src/tww3_mtb_crew_ui.lua); note: what does not work
+--                                           while the panel does (the crew's seats not writable)
+--   S.horde_tab_tick()                      the stock horde tab of buildings hidden now if the game showed it again (the 100 ms watch runs it)
 --   S.destroy()                             the panel's components gone (the next open builds them again)
 --   S.describe()                            the panel as text for the tests: tab, components made, the foot line
 --
@@ -20,6 +22,10 @@ local ROOT = 'mtb_ship_screen'
 local ESCAPE = 'mtb_ship_escape'
 local LISTENERS = {'tww3_mtb_ship_click', 'tww3_mtb_ship_hover', 'tww3_mtb_ship_turn_end', 'tww3_mtb_ship_panel', 'tww3_mtb_ship_advice',
                    'tww3_mtb_ship_battle', 'tww3_mtb_ship_dilemma', 'tww3_mtb_ship_incident'}
+-- the stock horde tab of buildings, hidden for the whole session while the panel works (docs/design/port-to-game.md, stage 4)
+local HORDE_TAB = 'mtb_ship_horde_tab'
+local HORDE_TAB_MS = 100
+local HORDE_LISTENERS = {'tww3_mtb_ship_horde_selected', 'tww3_mtb_ship_horde_panel'}
 local WATCH = 'mtb_ship_screen_watch'           -- the timer that looks for the game's own moments while the panel is open
 local WATCH_MS = 250
 local READ = 'mtb_ship_screen_report_read'      -- the timer after which the turn's report counts as seen
@@ -56,6 +62,7 @@ function S.start(load)
         return false
     end
     mods = m
+    S.horde_tab(true)
     S.M.on_change(guarded(function()
         if S.panel and S.shown then S.panel.refresh(); S.read_later() end
         S.save()
@@ -90,7 +97,60 @@ function S.button_state()
     local why = S.blocked()
     local mark = false
     if mods and not S.shown then pcall(function() mark = S.M.report() ~= nil or S.M.ship_unseen() end) end
-    return {inactive = why ~= nil, why = why, mark = mark and not why}
+    -- the panel works, but not all of it: the crew's seats cannot be written (the buildings can be ordered all the same)
+    local note = nil
+    if mods and not why then pcall(function() note = S.M.crew_fixed() end) end
+    return {inactive = why ~= nil, why = why, mark = mark and not why, note = note}
+end
+
+-- ---- the stock horde tab of buildings: not a second way to order the same buildings while the panel works ----
+-- On from a good start (S.start) for the whole session; checked on the game's selection of a character and its panels, and every 100 ms (the
+-- game shows it again with every selection: run 20261104-191708). Only with Malakai selected (another horde of the faction keeps its tab; the
+-- game not saying who is selected counts as him: the tab is there only for a horde). Off, and the tab shown again, when the panel fails to
+-- build (S.open): the player keeps the game's way to his buildings. The army's recruitment (button_recruitment) stays the game's: question В7
+-- (а), the panel has no recruitment of its own yet.
+S.horde_tab_on = false
+function S.horde_tab_tick()
+    if not (S.horde_tab_on and mods) then return nil end
+    local game = S.game
+    if game and game.malakai_selected and game.malakai_selected() == false then return nil end
+    local did = mods.Uic.ENGINE.hide_horde_tab()
+    if did then
+        S.horde_tab_hidden = (S.horde_tab_hidden or 0) + 1
+        if S.horde_tab_hidden == 1 or did ~= 'hidden' then log('the stock horde tab: ' .. did .. ' (' .. S.horde_tab_hidden .. ')') end
+    end
+    return did
+end
+function S.horde_tab(on)
+    local tm = core:get_tm()
+    pcall(function() tm:remove_real_callback(HORDE_TAB) end)
+    for _, n in ipairs(HORDE_LISTENERS) do core:remove_listener(n) end
+    S.horde_tab_on = on and true or false
+    if not on then
+        if mods then pcall(mods.Uic.ENGINE.show_horde_tab) end
+        log('the stock horde tab: shown again')
+        return
+    end
+    local tick = guarded(S.horde_tab_tick)
+    tm:repeat_real_callback(tick, HORDE_TAB_MS, HORDE_TAB)
+    core:add_listener(HORDE_LISTENERS[1], 'CharacterSelected', true, function() tm:real_callback(tick, 1, 'mtb_ship_horde_tab_now') end, true)
+    core:add_listener(HORDE_LISTENERS[2], 'PanelOpenedCampaign', true, function() tm:real_callback(tick, 1, 'mtb_ship_horde_tab_now') end, true)
+    log('the stock horde tab: hidden while the panel works')
+end
+
+-- The game's plain event message under the open panel: hidden while it is open, back on close (src/tww3_mtb_ship_uic.lua hide_event_message)
+local covered = {}
+function S.cover_message()
+    if not (S.shown and S.ui) then return false end
+    local restore = S.ui.ENGINE.hide_event_message()
+    if restore then covered[#covered + 1] = restore end
+    return restore ~= nil
+end
+local function uncover()
+    local list = covered
+    covered = {}
+    for _, restore in ipairs(list) do restore() end
+    if #list > 0 then log('the event message shown again') end
 end
 -- the turn's report counts as seen a moment after the panel shows it (src/tww3_mtb_ship.lua M.report): a click in the same moment does not
 -- take its place; a click after it does
@@ -172,7 +232,8 @@ end
 function S.open()
     if S.shown then return true end
     if not mods then return false, 'not started' end
-    -- as the game's own full-screen panels: not over a dilemma, an event, a battle, another faction's turn, the game's modal panel or window
+    -- as the game's own full-screen panels: not over a dilemma, a battle, another faction's turn, the game's modal panel or window; over a plain
+    -- event message (hidden below while the panel is open), not without Malakai's force (the model's can_open)
     local why = S.blocked()
     if why then log('not opened: ' .. why); button(); return false, why end
     local t0 = os.clock()
@@ -184,7 +245,12 @@ function S.open()
     S.reused = S.panel ~= nil
     if not S.panel then
         local ok, err = build()
-        if not ok then S.build_seconds = os.clock() - t0; return false, err end
+        if not ok then
+            S.build_seconds = os.clock() - t0
+            -- the panel does not work: the game's own horde tab is the way to the buildings again
+            if S.horde_tab_on then S.horde_tab(false) end
+            return false, err
+        end
     end
     local ok, err = xpcall(function()
         S.root:SetVisible(true)
@@ -207,21 +273,29 @@ function S.open()
     core:add_listener('tww3_mtb_ship_hover', 'ComponentMouseOn', function() return S.ui ~= nil end, guarded(function(context) S.hover(context.string) end), true)
     core:add_listener('tww3_mtb_ship_turn_end', 'FactionTurnEnd', function(context) return context:faction():name() == 'wh3_dlc25_dwf_malakai' end, guarded(function() S.close('the turn ended') end), true)
     core:add_listener('tww3_mtb_ship_panel', 'PanelOpenedCampaign', function() return S.shown == true end, guarded(function(context) S.close('a panel of the game opened: ' .. tostring(context and context.string)) end), true)
-    -- the game's own moments close it as they close the game's full-screen panels: a battle, a dilemma, an incident (their panels may come a
-    -- moment later or not at all); the rest, and any of them that came without an event, the watch below finds
+    -- the game's own moments close it as they close the game's full-screen panels: a battle, a dilemma (their panels may come a moment later or not
+    -- at all); the rest, and any of them that came without an event, the watch below finds. An incident does not close it: its message is hidden
+    -- under the panel (its panel comes a moment after the event: the watch hides it too)
     core:add_listener('tww3_mtb_ship_battle', 'PendingBattle', function() return S.shown == true end, guarded(function() S.close('a battle is pending') end), true)
     core:add_listener('tww3_mtb_ship_dilemma', 'DilemmaIssuedEvent', function() return S.shown == true end, guarded(function() S.close('a dilemma came') end), true)
-    core:add_listener('tww3_mtb_ship_incident', 'IncidentOccuredEvent', function() return S.shown == true end, guarded(function() S.close('an incident came') end), true)
-    -- the watch: the game's moment up -> closed; the game's window (the cancel's «Отменить строительство», which the panel waits for) leaves it
-    -- open, but nothing of ours over it: the windows over the panel hidden and taken off the top while the window is up
+    core:add_listener('tww3_mtb_ship_incident', 'IncidentOccuredEvent', function() return S.shown == true end, guarded(function()
+        log('an incident came: its message under the panel')
+        S.cover_message()
+    end), true)
+    -- the watch: the game's moment up -> closed (the model's can_open refuses); the game's window (the cancel's «Отменить строительство», which
+    -- the panel waits for) leaves it open, but nothing of ours over it: the windows over the panel hidden and taken off the top while the window
+    -- is up; a plain event message that came up is hidden under the panel
     core:get_tm():repeat_real_callback(guarded(function()
         if not S.shown then return end
-        local kind = S.game.blocker()
-        if kind and kind ~= 'dialog' then S.close('the game: ' .. kind); return end
-        local dialog = kind == 'dialog'
+        local co = S.M.can_open()
+        if not co.ok and co.kind ~= 'dialog' then S.close('the game: ' .. tostring(co.kind)); return end
+        if co.under == 'event' then S.cover_message() end
+        local dialog = not co.ok and co.kind == 'dialog'
         if dialog and S.ui.topmost_on() then S.ui.mouse_on(nil) end
         S.ui.topmost(not dialog)
     end), WATCH_MS, WATCH)
+    -- a message that is up already as the panel opens: under it
+    S.cover_message()
     S.read_later()
     button()
     -- the game's advisor out of the way while the panel is open (src/tww3_mtb_ship_uic.lua ENGINE.hide_advisor), again when it gives new advice
@@ -249,6 +323,7 @@ local function quiet()
     timers_on(false)
     if S.advisor then local a = S.advisor; S.advisor = nil; a.restore(a.came) end
     if S.hud then local h = S.hud; S.hud = nil; h() end
+    uncover()
 end
 
 -- closed: hidden and kept, its hover windows and choices gone. why: what closed it, for the log ('the turn ended', 'the game: dilemma', ...)

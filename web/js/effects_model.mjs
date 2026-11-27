@@ -300,9 +300,11 @@ export function crewBonuses(sources, group) {
     }
     return out;
 }
-// A number of the crew's weapon with a bonus: ammunition, range and damage round to whole, the reload to a tenth
+// A number of the crew's weapon with a bonus: ammunition, range and damage round to whole, the reload to a tenth; half up, counted on whole numbers
+// (whole units, whole tenths of the reload) times (100 + pct), so an exact .5 is the same in the page's double and the game's float32
+// (src/tww3_mtb_crew_model.lua apply_pct; decided 27.11.2026: 16.6 s +25% was 20.75 by the representation's error, 20.8 here and 20.7 in a float)
 export function applyPct(base, pct, kind) {
-    const v = base * (1 + pct / 100);
-    return kind === 'reload' ? Math.round(v * 10) / 10 : Math.round(v);
+    if (kind === 'reload') return Math.floor(Math.round(base * 10) * (100 + pct) / 100 + 0.5) / 10;
+    return Math.floor(base * (100 + pct) / 100 + 0.5);
 }
 export const signedPct = (v, space = true) => signed(v) + (space ? ' %' : '%');

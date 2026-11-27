@@ -313,7 +313,9 @@ function Fake.check_engine(top, E, pack)
         if c ~= top and (math.abs(u.w - w) > 1 or math.abs(u.h - h) > 1) then
             add('size', path, 'the binding ' .. w .. ' x ' .. h .. ', the game ' .. tostring(u.w) .. ' x ' .. tostring(u.h))
         end
-        local own = (c.colour and c.colour[4]) or c.opacity or 255
+        -- the alpha the page draws it with is the last one set, by SetImageColour or by SetOpacity (both set the page's CSS opacity; the binding
+        -- keeps the last in alpha): a red rim made with its colour and dimmed by SetOpacity after (OPTIONS.short_slot_marked) is drawn dimmed
+        local own = c.alpha or (c.colour and c.colour[4]) or c.opacity or 255
         local a = alpha * own / 255
         local vis = shown and c.visible and not c.blank and not c.culled
         if vis and u.L.picture and c.layout ~= 'layer_holder' and math.abs(u.opacity - a) > 2 then

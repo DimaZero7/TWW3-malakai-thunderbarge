@@ -31,10 +31,16 @@ function Fake.new(config, sim)
     local demolishMode = sim.demolish or 'chain'
     -- the share of a level's price the game gives back when its dismantled building goes, in per cent (game_sim.js refundPct)
     local refundPct = sim.dismantle_refund or 60
-    -- the game's moment the panel gives way to (game_sim.js modal): nil or 'turn' | 'battle' | 'dilemma' | 'event' | 'panel' | 'dialog'
+    -- the game's moment (game_sim.js modal): nil or 'turn' | 'battle' | 'dilemma' | 'event' | 'panel' | 'dialog' ('event': the panel opens over it)
     local modal = nil
     function G.blocker() return modal end
     function G.set_modal(m) modal = m end
+    -- the adapter's force_lost ('wounded' | 'none' | nil) and crew_fixed ('memreader' | nil) (game_sim.js forceLost, crewFixed)
+    local forceLost, crewFixed = sim.force_lost, sim.crew_fixed
+    function G.force_lost() return forceLost end
+    function G.crew_fixed() return crewFixed end
+    function G.set_force_lost(v) forceLost = v end
+    function G.set_crew_fixed(v) crewFixed = v end
     local levels, levelList = {}, {}
     for _, r in ipairs(config.levels) do
         if not levels[r.key] then levelList[#levelList + 1] = r end

@@ -2,7 +2,8 @@
 
 A seat's row NAME says nothing about the man on it (run 20261115-065150-crew_hire: mtb_bp_malakai_rail_right showed a slayer pirate, the helm's
 "crew" row a daemon slayer). The checks of Malakai at the rail (tools/check_mod.py, tools/crew_bridge_offline.py, tools/hire_offline.py) resolve
-the row down to its meshes with this module and ask: is his own body there (dwf_malakai_01), is the wheel in his hands, a rifle on be_prop_3.
+the row down to its meshes with this module and ask: is his own body there (dwf_malakai_01), is the wheel in his hands, a rifle on be_prop_3;
+and (fire_problems) does his rail row fire: a missile weapon of ours, a table that aims and fires with be_prop_3 in the hands; the helm's does not.
 
 Definitions are read from the mod's pack first, then from the game (game: a function path -> bytes or None; tools/hull_parts.game_file under
 py -3.14). Under py -3.10 the game's packs cannot be read (tools/gamepack.py needs compression.zstd): a stock definition is then "unknown",
@@ -146,6 +147,53 @@ def malakai_problems(models, mk):
         if m and (not m["malakai"] or not m["wheel"]):
             out.append(f"{mk['helm_own']} (helm, Malakai's own): variant {m['variant']} figure {short(m['figure'])}: not Malakai at the wheel")
     return out
+
+
+# The animation tables a rail seat aims, fires and reloads with, the rifle on be_prop_3 in the hands: the stock rifle seats' table. tools/check_mod.py
+# proves from the game's .bin that it names fire and reload animations (FIRE_ANIMS); the aim/fire frames hold be_prop_3 at the hands (hand_right
+# 0.06 0.85 0.22, be_prop_3 0.04 0.97 0.33 in hu3_zeppelin_crew_rifle_aim_fire_stand_01, frame 0), the axe's be_prop_1 parked under the rail.
+FIRE_TABLES = {"hu3_dlc25_zeppelin01_crew_rifle"}
+FIRE_ANIMS = ("zeppelin_crew_rifle_aim_fire_stand", "zeppelin_crew_rifle_reload", "zeppelin_crew_fire_level")
+HAND_PROP = "be_prop_0"
+
+
+def fire_problems(tables, mk, models, weapon_key=None):
+    """Malakai at the rail SHOOTS (the author, 27.11.2026) and the helm does not: one line per failure, over the pack's own rows (tables: {table: rows}
+    with battle_personalities, battle_entity_stats, missile_weapons). His rail rows: stats of ours whose missile weapon is a row of ours (weapon_key
+    when given) with a projectile, an animation table of FIRE_TABLES, his rifle on be_prop_3 and nothing else in the hand slot (no second weapon).
+    The helm's crew row: no missile weapon."""
+    def keyed(table, key):
+        return {r[key]: r for r in tables.get(table, [])}
+    pers, stats, weapons = keyed("battle_personalities", "key"), keyed("battle_entity_stats", "key"), keyed("missile_weapons", "key")
+    out = []
+    for side, key in mk["rows"].items():
+        row = pers.get(key)
+        if not row:
+            out.append(f"{key} ({side} rail): no row")
+            continue
+        stat = stats.get(row.get("battle_entity_stats") or "")
+        weapon = stat and weapons.get(stat.get("primary_missile_weapon") or "")
+        if not weapon or not weapon.get("default_projectile") or (weapon_key and weapon["key"] != weapon_key):
+            out.append(f"{key} ({side} rail): no rifle of his own to fire: stats {row.get('battle_entity_stats')} -> weapon "
+                       f"{stat and stat.get('primary_missile_weapon')} (want {weapon_key or 'a weapon row of ours'} with a projectile)")
+        if row.get("man_animations_table") not in FIRE_TABLES:
+            out.append(f"{key} ({side} rail): animation table {row.get('man_animations_table')} is not one that fires with the rifle in the hands {sorted(FIRE_TABLES)}")
+        m = models.get(key)
+        if m and m["known"] and (not m["rifle"] or m["props"].get(HAND_PROP)):
+            out.append(f"{key} ({side} rail): props {short(m['props'])}: want his rifle on {RIFLE_PROP} and nothing on {HAND_PROP}")
+    helm = pers.get(mk["helm_crew"])
+    stat = helm and stats.get(helm.get("battle_entity_stats") or "")
+    if not helm or (stat and stat.get("primary_missile_weapon")):
+        out.append(f"{mk['helm_crew']} (helm, crew): {'no row' if not helm else 'a missile weapon ' + stat['primary_missile_weapon']}: the master engineer steers, he does not shoot")
+    return out
+
+
+def break_rail_weapon(tables, rail_rows):
+    """A deliberate break for the checks: Malakai's rail rows lose their weapon (battle_entity_stats none), every name kept."""
+    for r in tables["battle_personalities"]:
+        if r["key"] in rail_rows:
+            r["battle_entity_stats"] = None
+    print(f"BROKEN on purpose: {rail_rows} without a weapon")
 
 
 def short(x):

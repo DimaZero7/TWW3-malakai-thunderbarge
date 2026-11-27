@@ -148,6 +148,55 @@ function ENGINE.hide_hud()
     log('the HUD hidden under the panel: ' .. #back .. ' of ' .. #ENGINE.hud_groups)
     return function() for _, c in ipairs(back) do pcall(function() c:SetVisible(true) end) end end
 end
+-- A plain event message (an incident, a building's news: the game's events panel, find_uicomponent(root, 'events') as lib_campaign_ui.lua finds
+-- it) is not a moment the panel gives way to: the game's own full-screen panels open over it, and the technology panel hides it while it is
+-- open, the message back when the panel closes (run 20261115-102045-crew_hire, B.2 stock, ch_stock_event_technology.png; the events panel's
+-- EventMessagePanel callback in ui/campaign ui/events.twui.xml decides that in the game's code, for its own panels only). Ours does the same:
+-- hidden while the panel is open (and again when a new one comes up, src/tww3_mtb_ship_screen.lua's watch), shown again on close. Only a
+-- message that asks for no answer: a dilemma is a moment the panel gives way to. Returns the restore, or nil when nothing was hidden.
+ENGINE.event_panel = 'events'
+function ENGINE.hide_event_message()
+    local ok, c = pcall(function() return find_uicomponent(core:get_ui_root(), ENGINE.event_panel) end)
+    if not ok or not c then return nil end
+    local okv, shown = pcall(function() return c:Visible() end)
+    if not (okv and shown) then return nil end
+    pcall(function() c:SetVisible(false) end)
+    log('the event message hidden under the panel')
+    return function() pcall(function() c:SetVisible(true) end) end
+end
+-- The stock horde window: its tab of buildings (ui/campaign ui/units_panel.twui.xml: units_panel > main_units_panel > tabgroup >
+-- tab_horde_buildings) is a second way to order the same buildings beside the panel. Hidden while the panel works (docs/design/port-to-game.md,
+-- stage 4; the author's decision of 04.11.2026). The game shows it again with every selection of Malakai (run 20261104-191708: a 100 ms timer
+-- held it hidden), and a tab hidden while it is the selected one leaves its slots on the screen (the same run, after the load: «visible=false
+-- state=selected slots_on_screen=true»): the army's tab is selected first, by its own click, as the player would. Found by its path only (never
+-- a walk over the game's components). -> what was done: nil (nothing to do), 'hidden', 'hidden, the army tab selected'
+ENGINE.horde_tab_path = {'units_panel', 'main_units_panel', 'tabgroup', 'tab_horde_buildings'}
+ENGINE.army_tab_path = {'units_panel', 'main_units_panel', 'tabgroup', 'tab_army'}
+local function by_path(path)
+    local ok, c = pcall(function() return find_uicomponent(core:get_ui_root(), path[1], path[2], path[3], path[4]) end)
+    if ok and c then return c end
+    return nil
+end
+function ENGINE.hide_horde_tab()
+    local tab = by_path(ENGINE.horde_tab_path)
+    if not tab then return nil end
+    local okv, shown = pcall(function() return tab:Visible() end)
+    local oks, state = pcall(function() return tab:CurrentState() end)
+    local selected = oks and type(state) == 'string' and sfind(state, 'selected', 1, true) ~= nil
+    if not (okv and shown) and not selected then return nil end
+    local did = 'hidden'
+    if selected then
+        local army = by_path(ENGINE.army_tab_path)
+        if army then pcall(function() army:SimulateLClick() end); did = 'hidden, the army tab selected' end
+    end
+    if okv and shown then pcall(function() tab:SetVisible(false) end) end
+    return did
+end
+-- the stock tab back (the panel failed: the player keeps the game's way to his buildings)
+function ENGINE.show_horde_tab()
+    local tab = by_path(ENGINE.horde_tab_path)
+    if tab then pcall(function() tab:SetVisible(true) end) end
+end
 -- The calls into the game's UIComponent counted and timed by method (os.clock), for the session: which call makes the opening slow. Off: no cost.
 ENGINE.profile = false
 

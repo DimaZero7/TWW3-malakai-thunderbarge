@@ -506,7 +506,7 @@ function makeCrewArea(view, M, data, art, blueprint, flags, sheet, frame, scale,
         const card = o.unit_card ? unitCard(hit, 'card', cx, 0, o.unit_card, group.card_frame || 'gold') : image(hit, 'card', LAYOUTS + 'card_empty.png', cx, 0, UNIT_W, UNIT_H);
         const slot = {key: o.key, hit, card};
         slot.selected = image(card, 'selected', 'ui/skins/default/unit_card_selected.png', 0, 0, UNIT_W, UNIT_H);
-        // the author's option (ui_text.mjs OPTIONS.order_frame, off by default): the card of the kind ordered for the turn's start carries a frame of
+        // the author's option (ui_text.mjs OPTIONS.order_frame, on by default): the card of the kind ordered for the turn's start carries a frame of
         // its own, the selected frame in the green of the game's recruitment banner, so a choice made reads as made while nobody stands yet
         // (run 20261115-065150, picker_cards.png: the crossbows ordered, the selected frame still on «Пусто»)
         if (OPTIONS.order_frame) { slot.ordered = image(card, 'ordered', 'ui/skins/default/unit_card_selected.png', 0, 0, UNIT_W, UNIT_H); slot.ordered.SetImageColour(...OPTIONS.order_frame_colour, 255); }
@@ -1142,7 +1142,7 @@ function makeFileTree(frame, view, M, area, keep) {
         v.markIn = ring('lit_needed', 255, 211, 106);
         v.markOut = ring('lit_opened', 145, 231, 50);
         v.deny = ring('refused', 226, 40, 40);
-        // the author's option (ui_text.mjs OPTIONS.short_slot_marked, off by default): a slot short only of gold or points keeps a muted red rim
+        // the author's option (ui_text.mjs OPTIONS.short_slot_marked, on by default): a slot short only of gold or points keeps a muted red rim
         if (OPTIONS.short_slot_marked) { v.shortRim = ring('short', 226, 40, 40); v.shortRim.SetOpacity(OPTIONS.short_slot_rim); }
         b.el.addEventListener('mouseenter', () => { view.hoverSlot = v; fillInfo(view, v); placeInfo(view, v); lightLinks(view); });
         b.el.addEventListener('mouseleave', () => { if (view.hoverSlot === v) view.hoverSlot = null; lightLinks(view); });
@@ -1664,8 +1664,11 @@ function refreshCrewArea(view, M, c) {
             placeUnitInfo(view, c, slot);
         }
     }
-    const upkeep = M.crew_upkeep(), next = M.crew_upkeep_next();
-    c.foot.SetStateText(`Содержание экипажа: ${upkeep} за ход` + (next !== upkeep ? `, со следующего хода ${next}` : ''));
+    // the foot: the upkeep of the whole crew; while the crew's seats cannot be written (no memreader Plus) that instead, the whole reason in its
+    // tooltip (the cards' panels say it in red too: M.crew_preview)
+    const upkeep = M.crew_upkeep(), next = M.crew_upkeep_next(), fixed = M.crew_fixed();
+    c.foot.SetStateText(fixed ? M.CREW_FIXED_FOOT : `Содержание экипажа: ${upkeep} за ход` + (next !== upkeep ? `, со следующего хода ${next}` : ''));
+    c.foot.SetTooltipText(fixed || '', true);
 }
 
 // The unit's panel beside the choice, as the game's tooltip of a unit card stands by it: over the choice, centred on the card under the mouse, when

@@ -22,6 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import build  # noqa: E402
+import cannon_meta  # noqa: E402
 import crew_options  # noqa: E402
 import dbtable  # noqa: E402
 import gamepack  # noqa: E402
@@ -311,8 +312,9 @@ def main(argv=None):
     ap.add_argument("--rows", default=str(tree_port.ROWS))
     ap.add_argument("--vectors", action="store_true", help="also the page's vectors on the pack's Lua (node tools/tests/vectors_export.mjs, py -3.10 tools/lua_vectors.py; about 3 min) and the "
                     "screen's drawing (node tools/tests/ui_dump_export.mjs, py -3.10 tools/ui_layout_check.py; about 2 min more)")
-    ap.add_argument("--break", dest="broken", choices=["swap_models"], default=None,
-                    help="swap_models: Malakai's rail rows and the helm's crew row swap their variants (names kept), to show the model check catching it")
+    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon"], default=None,
+                    help="swap_models: Malakai's rail rows and the helm's crew row swap their variants (names kept), to show the model check catching it; "
+                         "no_rail_weapon: his rail rows lose their weapon, to show the fire check catching it")
     args = ap.parse_args(argv)
     files, _ = pfh5.read_pack(Path(args.pack).read_bytes())
     tree_rows = json.loads(Path(args.rows).read_text(encoding="utf-8"))
@@ -325,6 +327,8 @@ def main(argv=None):
     if args.broken == "swap_models":
         rail = CONFIG["malakai_at_rail"]
         seat_models.swap_malakai_variants(t, [f"mtb_bp_malakai_rail_{side}" for side in rail["seats"]], rail["helm_crew"])
+    if args.broken == "no_rail_weapon":
+        seat_models.break_rail_weapon(t, [f"mtb_bp_malakai_rail_{side}" for side in CONFIG["malakai_at_rail"]["seats"]])
     stock = build.game_tables()
     loc = loc_read(files[f"text{SEP}db{SEP}tww3_mtb.loc"])
     # 0. the author's tree
@@ -441,7 +445,7 @@ def main(argv=None):
                     if field != "effective_range" and abs(p[field] - base_p[field] * mult) > 0.001 * max(1, abs(base_p[field])):
                         fail(f"{key} level {level}: {field} {p[field]} of {base_p[field]} x {mult}")
     # 4b. the new panel's Malakai at the rail (data/crew_options.json malakai_at_rail; docs/design/port-to-game.md 8.6): his seat rows (his own model,
-    # no weapon), the helm's crew row, the data in the crew module; the riflemen's ammo for the seats that shoot (per_seat x ammo_rule.seats, 11)
+    # his own rifle firing: 27.11.2026), the helm's crew row (no weapon), the data in the crew module; the riflemen's ammo for the seats that shoot (per_seat x ammo_rule.seats, 11)
     rail = CONFIG.get("malakai_at_rail")
     stock_seat_rows = {r["riders_attachment_point"]: r["battle_personality"] for r in stock["land_units_to_battle_personalities_junctions"] if r["land_unit"] == build.BARGE}
     if rail:
@@ -450,8 +454,8 @@ def main(argv=None):
             row = pers.get(f"mtb_bp_malakai_rail_{side}")
             if seat not in rifle_seats:
                 fail(f"malakai_at_rail: {seat} is not a rifle seat")
-            if not row or row.get("battle_entity_stats") or row.get("man_animations_table") != pers[stock_seat_rows[seat]]["man_animations_table"]:
-                fail(f"mtb_bp_malakai_rail_{side}: missing, with a weapon or not on the rifle seat's animations: {row and {k: row.get(k) for k in ('battle_entity_stats', 'man_animations_table')}}")
+            if not row or row.get("man_animations_table") != pers[stock_seat_rows[seat]]["man_animations_table"]:
+                fail(f"mtb_bp_malakai_rail_{side}: missing or not on the rifle seat's animations: {row and {k: row.get(k) for k in ('battle_entity_stats', 'man_animations_table')}}")
             if f'"mtb_bp_malakai_rail_{side}"' not in crew_lua:
                 fail(f"mtb_bp_malakai_rail_{side}: not in the crew module's data")
         if rail["helm_crew"] not in pers or f'"{rail["helm_crew"]}"' not in crew_lua or rail["helm_seat"] not in CONFIG["fixed_seats"]:
@@ -465,6 +469,30 @@ def main(argv=None):
         models = seat_models.seat_models(files, t, stock, hull_parts.game_file)
         for line in seat_models.malakai_problems(models, mk):
             fail("malakai_at_rail: " + line)
+        # he shoots (the author, 27.11.2026): his rail rows carry his rifle as a missile weapon, the rifle in the hand slot of a table that fires; the helm
+        # does not shoot. His weapon is his on-foot rifle, every field but the key; the table's .bin names its fire and reload animations.
+        gun = rail["weapon"]
+        for line in seat_models.fire_problems(t, mk, models, gun["key"]):
+            fail("malakai_at_rail: " + line)
+        on_foot = next((r for r in stock["missile_weapons"] if r["key"] == gun["from"]), None)
+        if not on_foot or {k: v for k, v in weapons.get(gun["key"], {}).items() if k != "key"} != {k: v for k, v in on_foot.items() if k != "key"} | gun.get("weapon_fields", {}):
+            fail(f"malakai_at_rail: {gun['key']} is not a copy of his on-foot rifle {gun['from']} (with weapon_fields {gun.get('weapon_fields')})")
+        if not weapons.get(gun["key"], {}).get("audio_type") or weapons[gun["key"]]["audio_type"] == "none":
+            fail(f"malakai_at_rail: {gun['key']} has no shot sound: the crew's fire animations carry none")
+        for table in sorted(seat_models.FIRE_TABLES):
+            names = cannon_meta.game_file(cannon_meta.BIN.format(table)).decode("latin1")
+            missing = [a for a in seat_models.FIRE_ANIMS if a not in names]
+            if missing:
+                fail(f"malakai_at_rail: the table {table} names no {missing} animations: the game changed")
+        # his ammunition: a group of its own in the battle's counter, his seats its seats; his weapon in no crew group
+        ammo_lua = files[f"script{SEP}battle{SEP}mod{SEP}tww3_mtb_ammo.lua"].decode("utf-8")
+        own = re.search(r'\["malakai"\] = \{\["options"\] = \{\["rail"\] = \{\["ammo"\] = (\d+), \["cargo"\] = (\w+), \["rows"\] = \{\{\["key"\] = "([a-z0-9_]+)", \["per_shot"\] = 1, '
+                        r'\["secondary"\] = false\}\}, \["seats"\] = \{([^}]*)\}', ammo_lua)
+        if not own or int(own.group(1)) != gun["ammo"] or own.group(2) != str(bool(gun.get("cargo"))).lower() or own.group(3) != gun["key"] \
+                or set(re.findall(r'\["(ap_[a-z0-9_]+)"\] = true', own.group(4))) != set(rail["seats"].values()):
+            fail(f"malakai_at_rail: the ammo module's group of his rifle: {own and own.groups()}")
+        if ammo_lua.count(f'"{gun["key"]}"') != 1:
+            fail(f"malakai_at_rail: {gun['key']} named {ammo_lua.count(chr(34) + gun['key'] + chr(34))} times in the ammo module: in a crew group too")
         # every row the crew module can write or the tables hold for the unit
         planned = set(re.findall(r'"(mtb_bp_[a-z0-9_]+)"', crew_lua)) | {r["battle_personality"] for r in t["land_units_to_battle_personalities_junctions"] if r["land_unit"] == build.UNIT}
         for key in sorted(planned - set(mk["rows"].values()) - {helm_own}):

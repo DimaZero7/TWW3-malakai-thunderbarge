@@ -216,7 +216,8 @@ end
 
 -- The new panel's Malakai at the rail: {side, seat, row, helm_seat, helm_row, variant, helm_variant} (CONFIG.malakai, tools/crew_options.py
 -- malakai_rows): on the seat of his side that the page gives him (web/js/main.js: ap_crew_<side>_1) a row whose variant is his own body with his
--- rifle (variant), no weapon row; at the helm a crew dwarf with the wheel (helm_variant). The row's variant is what the battle shows: the
+-- rifle (variant), and his own rifle as the seat's weapon (he shoots; his ammunition is the battle's group 'malakai', src/tww3_mtb_ammo.lua, not
+-- the riflemen's; no boost row: the riflemen's boost is not his); at the helm a crew dwarf with the wheel (helm_variant), no weapon. The row's variant is what the battle shows: the
 -- variant names are here for the battle's check (the seat's man read from memory, var=). nil: he keeps the helm (the switch off,
 -- M.MALAKAI_AT_RAIL false, the AI, no data). The side is the model's (src/tww3_mtb_ship.lua malakai_side, saved as mtb_malakai_side), left by
 -- default as there.

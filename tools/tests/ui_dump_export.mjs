@@ -42,6 +42,11 @@ const CAMPAIGNS = {
     bonus: {about: 'the pirates and the bombs aboard; the dummies, the cargo hatch and the torpedo gallery stand: bonuses the battle applies, does not yet, and both',
             steps: [['points', 6], ['build', 'airship_hull_3'], ['build', 'beer_hall_1'], ['build', 'crew_weapons_1'], ['build', 'cargo_hold_3'],
                     ['build', 'mtb_hatches_1'], ['build', 'mtb_torpedoes_1'], ['gold', 6000], ['crew', 'rifles', 'pirates'], ['crew', 'bombs', 'stock'], ['end_turn']]},
+    // stage 4: the game without memreader Plus (the crew's seats cannot be written): mid as it is, a hire refused with the reason (sim crew_fixed)
+    fixed: {about: 'mid before the pirates were ordered, the game without memreader Plus: the buildings work, the crew cannot be changed', sim: {crew_fixed: 'memreader'},
+            steps: [['points', 6], ['build', 'airship_hull_3'], ['build', 'beer_hall_1'], ['build', 'infantry_workshop_1'], ['build', 'crew_weapons_1'], ['build', 'mtb_nest_1'],
+                    ['build', 'engineering_workshop_1'], ['gold', 3000], ['crew', 'rifles', 'quarrellers'], ['order', 'support_radius_1'], ['end_turn'],
+                    ['order', 'cargo_hold_1'], ['gold', 1200]]},
     full: {about: 'every building of the tree stands, a crew at every place, Malakai on the right side',
            steps: [['build_all'], ['gold', 20000], ['crew', 'rifles', 'thunderers'], ['crew', 'cannons', 'organ'], ['crew', 'bombs', 'fire'], ['crew', 'cupolas', 'axes'],
                    ['crew', 'harpoon', 'on'], ['end_turn'], ['side', 'right']]},
@@ -75,6 +80,9 @@ const STATES = [
     ['bonus_tree_unit', 'bonus', [['hover', 'mtb_crew_card_beer_hall_1_pirates']]],
     ['bonus_tree_info', 'bonus', [['hover', {slot: 'crew_weapons_1'}]]],
     ['bonus_ship_pick_unit', 'bonus', [['click', 'mtb_tab_ship'], ['click', 'mtb_crew_area_bombs'], ['hover', 'mtb_crew_card_pick_bombs:stock']]],
+    // stage 4: the crew's choice without memreader Plus: the foot line and the cards' panels say why nothing can be hired
+    ['fixed_ship_pick', 'fixed', [['click', 'mtb_tab_ship'], ['click', 'mtb_crew_area_rifles']]],
+    ['fixed_ship_pick_unit', 'fixed', [['click', 'mtb_tab_ship'], ['click', 'mtb_crew_area_rifles'], ['hover', 'mtb_crew_card_pick_rifles:pirates']]],
     ['full_tree', 'full', []],
     // a player scrolls a slot into the tree's window before the mouse is on it (show: the tree moved as a click on the slot moves it, pan.show)
     ['full_tree_info', 'full', [['show', {slot: 'mtb_guns_3'}], ['hover', {slot: 'mtb_guns_3'}]]],
@@ -130,6 +138,7 @@ try {
         // what the page's save does not keep: the game's own window before a cancel (the Lua side reads the dump's sim)
         if (C.sim && C.sim.ask_cancel) await b.eval('mtb.game.askCancel = true; 1');
         if (C.sim && C.sim.async) await b.eval('mtb.game.async = true; 1');
+        if (C.sim && C.sim.crew_fixed) await b.eval(`mtb.game.crewFixed = ${JSON.stringify(C.sim.crew_fixed)}; mtb.update(); 1`);
         const snapshot = await b.eval(`JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('mtb_web_state_'))))`);
         // the view acted on: ids of the components as the Lua names them; a slot by its node
         const resolved = [];

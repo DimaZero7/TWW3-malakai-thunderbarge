@@ -7,7 +7,7 @@
   "ap_thunderburner"
  ],
  "malakai_at_rail": {
-  "_about": "The new panel only (src/tww3_mtb_crew.lua malakai_seat; docs/design/port-to-game.md, В6 (а) and 8.6): Malakai on the rifle seat of the side the player chose (the page: web/js/main.js, ap_crew_<side>_1), on the rifle seat's animation table, without a weapon row (he does not shoot; the riflemen shoot from the other 11 seats, so their ammo is per_seat x 11). His look is the variant rail_variant, made from his on-foot definition (rail.definition: his body, his rifle on be_prop_3, his axe on be_prop_1; empty_props taken out, the cog as on the page's 3D) at his on-foot scale (rail.variant_like): autonomous_rider_hero alone does not give a seat his model (run 20261115-065150: the pirate showed). The helm: helm_crew, a row of our own with helm_variant, the plain Thunderbarge's master engineer (helm.definition) holding this barge's wheel (helm.wheel_from), at the Grungni crew's scale; the stock Grungni captain is a daemon slayer with an orange crest, too like Malakai at the wheel. Checked by model, not by row name: tools/seat_models.py.",
+  "_about": "The new panel only (src/tww3_mtb_crew.lua malakai_seat; docs/design/port-to-game.md, В6 (а) and 8.6): Malakai on the rifle seat of the side the player chose (the page: web/js/main.js, ap_crew_<side>_1), on the rifle seat's animation table (hu3_dlc25_zeppelin01_crew_rifle: its aim, fire and reload animations carry be_prop_3, the prop his rifle hangs on, in the hands, as they do for the crew's rifles). Since 27.11.2026 (the author: «Малакай: … стрелком») he SHOOTS: weapon.key, a copy of his on-foot rifle (weapon.from) with its own projectile unchanged, on a stats row of our own (weapon.stats); our own row because src/tww3_mtb_ammo.lua writes its pool byte. His ammunition is his own group in the battle's counter (weapon.ammo, his on-foot primary_ammo, not the crew's ×0,7 rule; scaled by the game's effects on the unit, not by the barge's cargo), so the riflemen's ammo stays per_seat x 11 and their boosts (seat rows _b1.._b3) do not reach his seat. His look is the variant rail_variant, made from his on-foot definition (rail.definition: his body, his rifle on be_prop_3, his axe on be_prop_1; empty_props taken out, the cog as on the page's 3D) at his on-foot scale (rail.variant_like): autonomous_rider_hero alone does not give a seat his model (run 20261115-065150: the pirate showed). The helm: helm_crew, a row of our own with helm_variant, the plain Thunderbarge's master engineer (helm.definition) holding this barge's wheel (helm.wheel_from), at the Grungni crew's scale; no weapon; the stock Grungni captain is a daemon slayer with an orange crest, too like Malakai at the wheel. Checked by model, not by row name: tools/seat_models.py.",
   "seats": {
    "left": "ap_crew_left_1",
    "right": "ap_crew_right_1"
@@ -19,6 +19,19 @@
    "empty_props": [
     "be_prop_5"
    ]
+  },
+  "weapon": {
+   "from": "wh3_dlc25_dwf_malakai_rifle",
+   "key": "mtb_w_malakai_rail",
+   "stats": "mtb_s_malakai_rail",
+   "stats_like": "wh3_dlc25_dwf_veh_thunderbarge_grudge_raker_grungni",
+   "ammo": 90,
+   "ammo_source": "Малакай пешком (wh3_dlc25_dwf_cha_malakai_makaisson): primary_ammo 90, его собственный запас; не вариант экипажа, правило ×0,7 и трюм барки к нему не применяются (решение автора 27.11.2026: «Малакай: … стрелком»)",
+   "cargo": false,
+   "weapon_fields": {
+    "audio_type": "repeater_gun_LH"
+   },
+   "_weapon_fields": "audio_type: his on-foot rifle has none, its shot is in his own fire animation's .snd.meta (hu3_malakai_aim_fire_stand_rifle_01); the crew's fire animations have no sound of their own, the crew's weapon carries it (grudge raker: blunderbuss). repeater_gun_LH: the dwarf Master Engineer's rifle, the game's hero rifle of the dwarfs"
   },
   "helm_seat": "ap_captain",
   "helm_crew": "mtb_bp_helm_crew",
