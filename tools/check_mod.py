@@ -312,10 +312,10 @@ def main(argv=None):
     ap.add_argument("--rows", default=str(tree_port.ROWS))
     ap.add_argument("--vectors", action="store_true", help="also the page's vectors on the pack's Lua (node tools/tests/vectors_export.mjs, py -3.10 tools/lua_vectors.py; about 3 min) and the "
                     "screen's drawing (node tools/tests/ui_dump_export.mjs, py -3.10 tools/ui_layout_check.py; about 2 min more)")
-    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon", "rail_volley"], default=None,
+    ap.add_argument("--break", dest="broken", choices=["swap_models", "no_rail_weapon", "rail_hero"], default=None,
                     help="swap_models: Malakai's rail rows and the helm's crew row swap their variants (names kept), to show the model check catching it; "
-                         "no_rail_weapon: his rail rows lose their weapon, to show the fire check catching it; rail_volley: his rail bullet back to his "
-                         "on-foot volley of 3 (the crew table's fire animations hold 1-2 FIRE_POS; with 3 he never aimed), to show the volley check catching it")
+                         "no_rail_weapon: his rail rows lose their weapon, to show the fire check catching it; rail_hero: his rail rows get the hero flag "
+                         "back (run 20261128-004857: with it his row stood at the rail, without it his body aimed), to show the flag check catching it")
     args = ap.parse_args(argv)
     files, _ = pfh5.read_pack(Path(args.pack).read_bytes())
     tree_rows = json.loads(Path(args.rows).read_text(encoding="utf-8"))
@@ -330,8 +330,8 @@ def main(argv=None):
         seat_models.swap_malakai_variants(t, [f"mtb_bp_malakai_rail_{side}" for side in rail["seats"]], rail["helm_crew"])
     if args.broken == "no_rail_weapon":
         seat_models.break_rail_weapon(t, [f"mtb_bp_malakai_rail_{side}" for side in CONFIG["malakai_at_rail"]["seats"]])
-    if args.broken == "rail_volley":
-        seat_models.break_rail_volley(t, CONFIG["malakai_at_rail"]["weapon"]["key"])
+    if args.broken == "rail_hero":
+        seat_models.break_rail_hero(t, [f"mtb_bp_malakai_rail_{side}" for side in CONFIG["malakai_at_rail"]["seats"]])
     stock = build.game_tables()
     loc = loc_read(files[f"text{SEP}db{SEP}tww3_mtb.loc"])
     # 0. the author's tree
@@ -472,21 +472,21 @@ def main(argv=None):
         models = seat_models.seat_models(files, t, stock, hull_parts.game_file)
         for line in seat_models.malakai_problems(models, mk):
             fail("malakai_at_rail: " + line)
-        # he shoots (the author, 27.11.2026): his rail rows carry his rifle as a missile weapon, the rifle in the hand slot of a table that fires; the helm
-        # does not shoot. His weapon is his on-foot rifle, every field but the key; the table's .bin names its fire and reload animations.
+        # he shoots (the author, 27.11.2026): his rail rows carry his rifle as a missile weapon, the rifle in the hand slot of a table that fires, the
+        # hero flag off (tools/seat_models.py RAIL_HERO); the helm does not shoot. His weapon is an EXACT copy of his on-foot rifle but the key and
+        # weapon_fields: its bullet his on-foot one itself (volley 3, range 180; run 20261128-004857: this pair aimed from his body); the table's .bin
+        # names its fire and reload animations.
         gun = rail["weapon"]
         for line in seat_models.fire_problems(t, mk, models, gun["key"]):
             fail("malakai_at_rail: " + line)
         on_foot = next((r for r in stock["missile_weapons"] if r["key"] == gun["from"]), None)
-        want_fields = dict(gun.get("weapon_fields", {}), **({"default_projectile": gun["projectile"]} if gun.get("projectile_fields") else {}))
+        want_fields = dict(gun.get("weapon_fields", {}))
+        if gun.get("projectile") or gun.get("projectile_fields") or "default_projectile" in want_fields:
+            fail(f"malakai_at_rail: {gun['key']}: a bullet of ours is configured (projectile / projectile_fields): his on-foot bullet itself since 28.11.2026")
         if not on_foot or {k: v for k, v in weapons.get(gun["key"], {}).items() if k != "key"} != {k: v for k, v in on_foot.items() if k != "key"} | want_fields:
-            fail(f"malakai_at_rail: {gun['key']} is not a copy of his on-foot rifle {gun['from']} (with {want_fields})")
-        # his bullet: his on-foot one, every field but projectile_fields (his volley: tools/seat_models.py RAIL_MAX_VOLLEY)
-        if gun.get("projectile_fields") and on_foot:
-            stock_p = next((r for r in stock["projectiles"] if r["key"] == on_foot["default_projectile"]), {})
-            own_p = next((r for r in t["projectiles"] if r["key"] == gun["projectile"]), None)
-            if not own_p or {k: v for k, v in own_p.items() if k != "key"} != {k: v for k, v in stock_p.items() if k != "key"} | gun["projectile_fields"]:
-                fail(f"malakai_at_rail: {gun['projectile']} is not his on-foot bullet {on_foot['default_projectile']} with {gun['projectile_fields']}")
+            fail(f"malakai_at_rail: {gun['key']} is not an exact copy of his on-foot rifle {gun['from']} (with {want_fields})")
+        if on_foot and any(r["key"] == on_foot["default_projectile"] for r in t["projectiles"]):
+            fail(f"malakai_at_rail: the pack overrides his on-foot bullet {on_foot['default_projectile']}")
         if not weapons.get(gun["key"], {}).get("audio_type") or weapons[gun["key"]]["audio_type"] == "none":
             fail(f"malakai_at_rail: {gun['key']} has no shot sound: the crew's fire animations carry none")
         for table in sorted(seat_models.FIRE_TABLES):

@@ -548,6 +548,8 @@ class Session:
         if spec.get("from_game") or spec.get("ammo_report"):
             result["ammo_report"] = str(self.plain("return tostring(tww3_mtb_ammo.status) .. ' | ' .. tww3_mtb_ammo.report()", 8)["result"])
             self.log("ammo", result["ammo_report"])
+        if spec.get("lord_after"):      # the lord's unit after the fight, as at deployment (tools/tests/crew_hire_session.py L: alive, commanding, abilities)
+            (self.dir / f"read_{label}_after.txt").write_text(str(self.plain((TESTS / "battle_read.lua").read_text(encoding="utf-8"), 15)["result"]), encoding="utf-8")
         if spec.get("seat_report"):     # every armed seat's own shots (src/tww3_mtb_ammo.lua seat_report: «seat=group:N ...»)
             result["seat_report"] = str(self.plain("return tww3_mtb_ammo.seat_report and tww3_mtb_ammo.seat_report() or 'no seat_report'", 8)["result"])
             self.log("seat shots", result["seat_report"])

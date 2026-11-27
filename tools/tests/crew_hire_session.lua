@@ -146,6 +146,11 @@ function I.barge()
   local out = {}
   local ok, err = pcall(function()
     local m = PP.malakai()
+    -- the character after a battle (crew_hire_session.py L (campaign)): not wounded, still leading his force; read first, a wounded lord has none
+    local okw, w = pcall(function() return m:is_wounded() end)
+    if okw then out.wounded = w end      -- false stays false (an «and/or» would turn it into nil)
+    local okf, f = pcall(function() return m:has_military_force() end)
+    if okf then out.has_force = f end
     local units = m:military_force():unit_list()
     for i = 0, units:num_items() - 1 do
       local u = units:item_at(i)

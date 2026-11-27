@@ -162,23 +162,21 @@ def malakai_problems(models, mk):
 FIRE_TABLES = {"hu3_dlc25_zeppelin01_crew_rifle"}
 FIRE_ANIMS = ("zeppelin_crew_rifle_aim_fire_stand", "zeppelin_crew_rifle_reload", "zeppelin_crew_fire_level")
 HAND_PROP = "be_prop_0"
-# The volley a rail seat's bullet may carry: the crew table's rider fire animations hold 1 FIRE_POS (RIDER_FIRE_LEFT_LEVEL / RIGHT:
-# hu3_zeppelin_crew_fire_level_left_01 / right_01) or 2 (RIDER_FIRE_FORWARD_LEVEL: fire_level_01, the Grudge Raker's volley of 2); his on-foot
-# bullet has shots_per_volley 3 (his own fire animation holds 3 FIRE_POS). Run 20261128-000326: with 3 his seat counted shots while his body stayed
-# in the table's stand pose, never aimed. The candidate the next launch checks (tools/tests/crew_hire_session.py PROBE): a volley above this fails
-# here, a break restores his 3 (rail_volley). The range is his on-foot 180 again: 145 did not bring the aim (same run).
-RAIL_MAX_VOLLEY = 1
+# The hero flag of his rail rows (battle_personalities.autonomous_rider_hero): OFF. Run 20261128-004857: his own row with the flag on stood at the
+# rail with empty fists (the crew table's stand pose), his body with the same rifle and his on-foot bullet (volley 3) on a row with the flag off aimed
+# and fired; the flag was the rows' only other difference (data/crew_options.json malakai_at_rail._hero). The volley of 3 is his on-foot bullet's own
+# (no bullet of ours: tools/check_mod.py 4b checks the exact copy of his on-foot rifle). A break turns the flag back on (rail_hero).
+RAIL_HERO = False
 
 
 def fire_problems(tables, mk, models, weapon_key=None):
     """Malakai at the rail SHOOTS (the author, 27.11.2026) and the helm does not: one line per failure, over the pack's own rows (tables: {table: rows}
     with battle_personalities, battle_entity_stats, missile_weapons). His rail rows: stats of ours whose missile weapon is a row of ours (weapon_key
-    when given) with a projectile, an animation table of FIRE_TABLES, his rifle on be_prop_3 and nothing else in the hand slot (no second weapon).
-    The helm's crew row: no missile weapon."""
+    when given) with a projectile, the hero flag RAIL_HERO (off), an animation table of FIRE_TABLES, his rifle on be_prop_3 and nothing else in the
+    hand slot (no second weapon). The helm's crew row: no missile weapon."""
     def keyed(table, key):
         return {r[key]: r for r in tables.get(table, [])}
     pers, stats, weapons = keyed("battle_personalities", "key"), keyed("battle_entity_stats", "key"), keyed("missile_weapons", "key")
-    projectiles = keyed("projectiles", "key")
     out = []
     for side, key in mk["rows"].items():
         row = pers.get(key)
@@ -190,15 +188,9 @@ def fire_problems(tables, mk, models, weapon_key=None):
         if not weapon or not weapon.get("default_projectile") or (weapon_key and weapon["key"] != weapon_key):
             out.append(f"{key} ({side} rail): no rifle of his own to fire: stats {row.get('battle_entity_stats')} -> weapon "
                        f"{stat and stat.get('primary_missile_weapon')} (want {weapon_key or 'a weapon row of ours'} with a projectile)")
-        elif "projectiles" in tables:
-            # his bullet: a row of ours (the pack's tables) whose volley the crew table's fire animations can shoot (RAIL_MAX_VOLLEY)
-            p = projectiles.get(weapon["default_projectile"])
-            if not p:
-                out.append(f"{key} ({side} rail): the projectile {weapon['default_projectile']} is not a row of ours (his on-foot bullet fires a "
-                           f"volley of 3: the crew table's fire animations hold 1-2 FIRE_POS)")
-            elif (p.get("shots_per_volley") or 1) > RAIL_MAX_VOLLEY:
-                out.append(f"{key} ({side} rail): his bullet {p['key']} fires a volley of {p['shots_per_volley']}, above the {RAIL_MAX_VOLLEY} the crew "
-                           f"table's rider fire animations hold (run 20261128-000326: with 3 he never left the stand pose)")
+        if bool(row.get("autonomous_rider_hero")) != RAIL_HERO:
+            out.append(f"{key} ({side} rail): autonomous_rider_hero {row.get('autonomous_rider_hero')}: want {RAIL_HERO} (run 20261128-004857: with the "
+                       f"flag on his row stood with empty fists on the rail, with it off his body aimed and fired the same rifle)")
         if row.get("man_animations_table") not in FIRE_TABLES:
             out.append(f"{key} ({side} rail): animation table {row.get('man_animations_table')} is not one that fires with the rifle in the hands {sorted(FIRE_TABLES)}")
         m = models.get(key)
@@ -219,14 +211,12 @@ def break_rail_weapon(tables, rail_rows):
     print(f"BROKEN on purpose: {rail_rows} without a weapon")
 
 
-def break_rail_volley(tables, weapon_key):
-    """A deliberate break for the checks: his rail bullet back to his on-foot volley of 3 (the projectile row of ours, every name kept)."""
-    weapon = next((r for r in tables.get("missile_weapons", []) if r["key"] == weapon_key), None)
-    p = weapon and next((r for r in tables.get("projectiles", []) if r["key"] == weapon["default_projectile"]), None)
-    if not p:
-        raise SystemExit(f"--break rail_volley: no projectile row of ours behind {weapon_key}")
-    p["shots_per_volley"] = 3
-    print(f"BROKEN on purpose: {p['key']} shots_per_volley 3")
+def break_rail_hero(tables, rail_rows):
+    """A deliberate break for the checks: his rail rows get the hero flag back (autonomous_rider_hero true), every name kept."""
+    for r in tables["battle_personalities"]:
+        if r["key"] in rail_rows:
+            r["autonomous_rider_hero"] = True
+    print(f"BROKEN on purpose: {rail_rows} autonomous_rider_hero true")
 
 
 def short(x):

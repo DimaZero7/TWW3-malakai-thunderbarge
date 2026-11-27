@@ -448,14 +448,16 @@ def malakai_rows(t, stock, unit, stock_seat):
     Each side's seat row is the stock rifle seat's own row (its place, the rifle crew's animation table) pointed at a variant of our own: Malakai's
     on-foot definition (dwf_malakai_makaisson: his body dwf_malakai_01, his rifle on be_prop_3, his axe on be_prop_1), its scale, without the props
     rail.empty_props names.
-    He shoots (the author, 27.11.2026: «Малакай: … стрелком»): the row's stats are ours (weapon.stats) with a copy of his on-foot rifle (weapon.from ->
-    weapon.key); its projectile his on-foot bullet with weapon.projectile_fields changed (weapon.projectile; since run 20261127-225138 the range:
-    see data/crew_options.json _projectile_fields). A stock rifle seat's stats give it its missile weapon the same way; the rifle crew's table
-    aims, fires and reloads with be_prop_3 in the hands (the prop the crew's grudge raker and his rifle both hang on). Without a missile weapon the
-    seat played the table's melee stand with both props docked on his back (run 20261115-102045). The copy is ours because src/tww3_mtb_ammo.lua writes
-    its pool byte; his ammunition is a group of its own there (ammo_group below), not the riflemen's 11-seat pool.
-    autonomous_rider_hero stays on as in the run that proved the row (20261115-065150): it did NOT give the seat his model, the row's variant is
-    what the battle shows, so the variant is set explicitly.
+    He shoots (the author, 27.11.2026: «Малакай: … стрелком»): the row's stats are ours (weapon.stats) with an EXACT copy of his on-foot rifle (weapon.from ->
+    weapon.key) except weapon.weapon_fields: its projectile is his on-foot bullet itself (volley 3, range 180; data/crew_options.json weapon._copy). A
+    stock rifle seat's stats give it its missile weapon the same way; the rifle crew's table aims, fires and reloads with be_prop_3 in the hands (the
+    prop the crew's grudge raker and his rifle both hang on). Without a missile weapon the seat played the table's melee stand with both props docked
+    on his back (run 20261115-102045). The copy is ours because src/tww3_mtb_ammo.lua writes its pool byte; his ammunition is a group of its own there
+    (ammo_group below), not the riflemen's 11-seat pool.
+    autonomous_rider_hero is OFF on his rail rows since 28.11.2026 (data/crew_options.json malakai_at_rail._hero): run 20261128-004857 saw his body with
+    this rifle and bullet AIM on a seat whose row had the flag off, while his own row with the flag on stood with empty fists on the rail; the flag was
+    the row's only other difference. The flag was kept before only «as in the run that proved the row» (20261115-065150, where it did not give the seat
+    his model: the row's variant is what the battle shows, so the variant is set explicitly). His own helm row (helm_own: switch off, the AI) keeps it.
     The helm gets a crew dwarf of our own (helm.definition: the plain Thunderbarge's master engineer, with the Spirit of Grungni's wheel); the stock
     Grungni barge's captain is a daemon slayer with an orange crest, too like Malakai himself to tell apart at the wheel.
     Returns the Lua data {seats, rows, helm_seat, helm_crew, helm_own, rail_variant, helm_variant}, {pack path: bytes} and the ammo module's group of his
@@ -476,19 +478,16 @@ def malakai_rows(t, stock, unit, stock_seat):
         raise SystemExit(f"malakai_at_rail: {rail['definition']} is not Malakai's body with his rifle on be_prop_3: the game changed")
     t["variants"].append(dict(one(stock["variants"], variant_name=rail["variant_like"]), variant_name=spec["rail_variant"], variant_filename=spec["rail_variant"]))
     files[f"variantmeshes{SEP}variantmeshdefinitions{SEP}{spec['rail_variant']}.variantmeshdefinition"] = text.encode("utf-8")
-    # his rifle: a copy of his on-foot weapon under our key, on a stats row like the stock rifle seat's; its projectile his on-foot bullet, or a
-    # copy of it under gun["projectile"] with gun["projectile_fields"] changed (the lower deck's seats: data/crew_options.json _projectile_fields)
+    # his rifle: an exact copy of his on-foot weapon under our key (only weapon_fields differ), on a stats row like the stock rifle seat's; its
+    # projectile his on-foot bullet itself (run 20261128-004857: this weapon and bullet aimed and fired from his body at the rail)
     gun = spec["weapon"]
+    if gun.get("projectile") or gun.get("projectile_fields"):
+        raise SystemExit("malakai_at_rail.weapon: projectile / projectile_fields are gone since 28.11.2026: his on-foot bullet itself (weapon._copy)")
     on_foot = one(stock["missile_weapons"], key=gun["from"])
     projectile = one(stock["projectiles"], key=on_foot["default_projectile"])
     weapon_fields = dict(gun.get("weapon_fields", {}))       # audio_type: the crew's fire animations carry no shot sound
-    if gun.get("projectile_fields"):
-        unknown = set(gun["projectile_fields"]) - set(projectile)
-        if unknown or not gun.get("projectile"):
-            raise SystemExit(f"malakai_at_rail.weapon: projectile_fields {sorted(unknown)} not in the projectiles table, or no projectile key")
-        projectile = dict(projectile, key=gun["projectile"], **gun["projectile_fields"])
-        t["projectiles"].append(projectile)
-        weapon_fields["default_projectile"] = projectile["key"]
+    if "default_projectile" in weapon_fields:
+        raise SystemExit("malakai_at_rail.weapon.weapon_fields: default_projectile is his on-foot bullet, not a field to change")
     weapon_row = dict(on_foot, key=gun["key"], **weapon_fields)
     t["missile_weapons"].append(weapon_row)
     t["battle_entity_stats"].append(dict(one(stock["battle_entity_stats"], key=gun["stats_like"]), key=gun["stats"], primary_missile_weapon=gun["key"]))
@@ -502,7 +501,8 @@ def malakai_rows(t, stock, unit, stock_seat):
         if not base["battle_entity_stats"]:
             raise SystemExit(f"malakai_at_rail: the stock row of {seat} has no weapon: the game changed")
         key = f"mtb_bp_malakai_rail_{side}"
-        t["battle_personalities"].append(dict(base, key=key, variant=spec["rail_variant"], autonomous_rider_hero=True, battle_entity_stats=gun["stats"]))
+        # the hero flag off (data/crew_options.json malakai_at_rail._hero): with it on his row stood at the rail, with it off his body aimed
+        t["battle_personalities"].append(dict(base, key=key, variant=spec["rail_variant"], autonomous_rider_hero=False, battle_entity_stats=gun["stats"]))
         rows[side] = key
     # the crew dwarf at the helm: the plain barge's captain with this barge's wheel, on the stock helm row's place and animation
     helm = spec["helm"]

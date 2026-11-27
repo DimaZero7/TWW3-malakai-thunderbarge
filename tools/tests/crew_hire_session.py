@@ -38,6 +38,16 @@ on-foot rifle, bg his body with it and the hero flag off, bt his body with the t
 keeps the enemy abeam on the right at 90 m (C.order_side, counted per poll); each seat's two frames (deck_aft, far_out) at its own counted shot;
 the table seat -> variant -> weapon -> shots -> frames in the summary and probe_table.json; the cause (probe_verdict) once probe_look.json holds
 the eye's «aim» / «stand» per seat.
+Since run 20261128-004857 (his own row, hero flag ON, volley 1, stood with empty fists on the rail; his body with his on-foot rifle and bullet,
+volley 3, flag OFF, aimed on ap_crew_right_3; the volley and the body refuted): the mod ships that aiming configuration on his rail rows (his on-foot
+rifle copy with his on-foot bullet, the flag off: data/crew_options.json malakai_at_rail._hero). The probe now separates the flag from the seat
+with ONE probe seat: his own seat ap_crew_right_1 the new shipped row; ap_crew_right_3 «h» the OLD row, the flag ON with the new weapon (the
+flag its only difference from his seat's row); the right control a plain crossbowman on the same lower deck (ap_crew_right_2); no other Malakai
+body. Each frame of a seat's shot after a settle of SHOT_SETTLE s (the first frame often caught the camera still moving), judged from _burst2 /
+_burst3. Since the same run: the lord's state is read at deployment AND after the fight (L: tools/tests/battle_read.lua: the unit alive,
+commanding, a character, its HP, its abilities against the run with the flag, LORD_BASELINE), Malakai's wounds and his force after the battle
+(the campaign), and two frames of the barge's centre (centre_high, centre_side: the unit's own man, «vector 180» of men_crew_hire.txt, at the
+unit's origin) for the upright bare-chested Malakai seen there.
 """
 import argparse
 import json
@@ -102,38 +112,47 @@ def ch_lib():
 
 # ---------------------------------------------------------------- the session's pack and config ----------------------------------------------------------------
 
-# rail_probe (on by default for this session, --option rail_probe=0 off). Run 20261128-000326: his seat counted 16 shots (bullet at 145) while his
-# body stood in the crew table's stand pose (hu3_zeppelin_crew_stand_01 / stand_idle: torso pitched over the rail, the rifle across at rail height
-# inside the rail, fists on it), never in the aim/fire pose; the crossbowman beside him aimed. Run 20261127-225138: on the UPPER deck his rifle on a
-# crossbowman and his body with a crossbow both aimed; on the LOWER deck every man with his body AND his rifle stood (hero flag on or off). His bullet
-# is the only rail weapon with a volley of 3 (shots_per_volley; the crew table's rider fire animations hold 1-2 FIRE_POS). The shipped candidate on
-# HIS seat ap_crew_right_1: his row, his bullet with a volley of 1 at his on-foot 180 (data/crew_options.json malakai_at_rail.weapon). The probe, all
-# on the RIGHT side where the barge keeps the enemy (C.order_side), one difference per seat (PROBE_TAGS); rows, weapons and stats in table files of
-# the SESSION pack only; the session pack's ammunition module counts the probe's two guns in his group.
-PROBE = {"ap_crew_right_0": "b", "ap_crew_right_2": "g", "ap_crew_right_3": "bg", "ap_crew_right_upper_0": "bt"}
-# body: his rail variant instead of the crossbowman's; gun: the seat's stats (None: the hired crossbow as the row has it; v3: his on-foot rifle and
-# bullet unchanged, volley 3 at 180; thunderers: the thunderers' rifle of the mod, volley 1 at 145, proven in the hands on the lower deck). The
-# hired kind's rows carry autonomous_rider_hero off, so every probe seat is «hero off»; his own seat keeps it on.
-PROBE_TAGS = {"b": {"body": True, "gun": None, "about": "his body, the hired crossbow (lower deck)"},
-              "g": {"body": False, "gun": "v3", "about": "a crossbowman with his on-foot rifle, volley 3 at 180 (lower deck)"},
-              "bg": {"body": True, "gun": "v3", "about": "his body and his on-foot rifle, volley 3 at 180, the hero flag off (lower deck)"},
-              "bt": {"body": True, "gun": "thunderers", "about": "his body, the thunderers' rifle, volley 1 at 145 (upper deck, bow)"}}
-PROBE_THUNDERERS = ("mtb_w_thunderers", "mtb_s_thunderers")     # the mod's thunderers' rifle and stats (tools/crew_options.py option_rows)
-# the right side's control (a plain crossbowman) and the left's (the enemy is kept on the right: the left ones show only that the side was out)
-PROBE_CONTROLS = ["ap_crew_right_upper_1", "ap_crew_left_0", "ap_crew_left_2", "ap_crew_left_3"]
+# rail_probe (on by default for this session, --option rail_probe=0 off). Run 20261128-004857 (the decisive probe on the right side, the barge
+# keeping the enemy abeam on the right): his own row mtb_bp_malakai_rail_right (his body, volley 1, hero flag ON) STOOD with empty fists on the
+# rail at its own shots; his body with his on-foot rifle and bullet (volley 3) and the flag OFF (bg, ap_crew_right_3) AIMED, his body with the
+# thunderers' rifle (volley 1, flag off, bt) aimed, his body with the crossbow (b) aimed: neither the volley nor the body. His standing row and the
+# aiming bg row differed only in the flag and the weapon (the stats only in the weapon, the weapon only in the bullet, the bullet only in its
+# volley); the seat right_1 against right_3 is the other unknown. The mod now ships bg's configuration (data/crew_options.json malakai_at_rail
+# _hero, weapon._copy). This probe: his own seat carries the new shipped row; ONE probe seat on the same lower deck carries the OLD row (his body,
+# the flag ON) with the NEW weapon, so the flag is its only difference from his seat's row; the controls are plain crossbowmen; no other body of his.
+PROBE = {"ap_crew_right_3": "h"}
+# body: his rail variant instead of the crossbowman's; gun: «ship» = his shipped rail stats (his on-foot rifle copy, his on-foot bullet: volley 3,
+# 180); hero: the row's autonomous_rider_hero (the hired kind's rows carry it off)
+PROBE_TAGS = {"h": {"body": True, "gun": "ship", "hero": True,
+                    "about": "the OLD row: his body, the hero flag ON, the new shipped rifle (his on-foot bullet, volley 3 at 180) (lower deck)"}}
+SHIP_ABOUT = "his shipped row: his body, his on-foot rifle copy with his on-foot bullet (volley 3 at 180), the hero flag OFF"
+# the right side's control (a plain crossbowman on the same lower deck, between his seat and the probe's) and the left's (the enemy is kept on the
+# right: the left ones show only that the side was out)
+PROBE_CONTROLS = ["ap_crew_right_2", "ap_crew_left_0", "ap_crew_left_2", "ap_crew_left_3"]
 PROBE_FILE = f"db{SEP}battle_personalities_tables{SEP}!tww3_mtb_rail_probe"
 PROBE_TABLES = ("projectiles", "missile_weapons", "battle_entity_stats")
 AMMO_LUA = f"script{SEP}battle{SEP}mod{SEP}tww3_mtb_ammo.lua"
-# his group's start in the probe battle: four men share it (his seat, g, bg, bt), none may run dry inside the fight (his own 90 is checked by the
+# his group's start in the probe battle: two men share it (his seat and h), none may run dry inside the fight (his own 90 is checked by the
 # default session)
 PROBE_AMMO = 600
 # the barge keeps the nearest enemy on this side of it at this distance (tools/tests/crew_lib.lua C.order_side), inside every probe gun's range
 ORDER_SIDE = {"side": "right", "dist": 90}
 # the frames of each seat at its own shot (tools/crew_cycle.py Session.battle shot_frames): from the deck behind him (deck_aft) and from far out
-# (far_out), the two cameras that showed him in run 20261128-000326; his own seat also the aft_tent frame
+# (far_out), the two cameras that showed him in runs 20261128-000326 and -004857; his own seat also the aft_tent frame
 SHOT_FRAMES = {"ap_crew_right_1": ["mal_right_from_deck", "mal_right_from_right", "mal_right"],
                **{seat: [f"probe_{tag}_from_deck", f"probe_{tag}_from_right"] for seat, tag in PROBE.items()},
                PROBE_CONTROLS[0]: ["probe_ctl_from_deck", "probe_ctl_from_right"]}
+# the wait after a firing frame's camera moves, before its first picture (run 20261128-004857: the first of a burst often showed the camera still
+# moving; the battle runs at a tenth meanwhile); the look is judged from _burst2 / _burst3
+SHOT_SETTLE = 1.2
+# L: the lord's unit at deployment in run 20261128-004857 (his rail row with the hero flag ON; <run>/read_crew_hire.txt, tools/tests/battle_read.lua):
+# without any hero flag on his rail rows these must stay (data/crew_options.json malakai_at_rail._hero)
+LORD_BASELINE = {"type": "mtb_dwf_cha_malakai_thunderbarge", "commanding": "true", "general_is_lord": "true", "cco_is_character": "true",
+                 "cco_is_general": "true", "category": "Лорд", "class": "com", "men0": "29", "hpmax": "12580",
+                 "active": "wh3_dlc25_lord_abilities_deranged_munitions,wh3_dlc25_unit_abilities_thunderburner",
+                 "passive": "wh_main_lord_passive_deathblow,wh3_main_unit_passive_single_entity"}
+# the overview cameras at the barge's centre (data/crew_cycle.json cameras): where the unit's own man stands (men_crew_hire.txt «vector 180»)
+CENTRE_SHOTS = ["centre_high", "centre_side"]
 
 
 def probe_option(items):
@@ -150,7 +169,7 @@ def probe_option(items):
     return on, rest
 
 
-PROBE_GUNS = ("v3", "thunderers")     # the probe's own weapons (PROBE_TAGS gun), each <his weapon key>_<gun>, <his stats key>_<gun>
+PROBE_GUNS = ()     # the probe's own weapons (PROBE_TAGS gun other than «ship»), each <his weapon key>_<gun>; none since run 20261128-004857
 
 
 def probe_hired_rows(pers, seat):
@@ -160,43 +179,40 @@ def probe_hired_rows(pers, seat):
 
 
 def probe_tables(files):
-    """The probe's rows (py -3.10 safe): {table: rows} for the session pack's own table files, from the pack's rows, and the layouts.
-    Guns: v3 = his rail weapon with his on-foot bullet itself (volley 3, 180); thunderers = the mod's thunderers' rifle (PROBE_THUNDERERS) under a key
-    of his group, its ammunition pool his (use_secondary_ammo_pool as his: the pool decides no animation). Rows: each probe seat's hired rows with
-    PROBE_TAGS' body (his rail variant) and gun (the gun's stats). Keys: tools/seat_models.py probe_key(tag, row)."""
+    """The probe's rows (py -3.10 safe): {table: rows} for the session pack's own table files, from the pack's rows, and the layouts. Rows: each
+    probe seat's hired rows (every boost level) with PROBE_TAGS' body (his rail variant), gun («ship»: his shipped rail stats, the same weapon his own
+    seat fires) and hero flag. Keys: tools/seat_models.py probe_key(tag, row). Tables without rows are left out by build_pack."""
     import seat_models
     layouts = json.loads((REPO / "data" / "db_layouts.json").read_text(encoding="utf-8")) | json.loads((REPO / "data" / "weapon_layouts.json").read_text(encoding="utf-8"))
     t = seat_models.pack_tables(files, layouts, ("battle_personalities",) + PROBE_TABLES)
     spec = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]
     gun = spec["weapon"]
-    keyed = lambda table: {r["key"]: r for r in t.get(table, [])}
-    weapons, stats = keyed("missile_weapons"), keyed("battle_entity_stats")
-    weapon = weapons[gun["key"]]
-    on_foot = "wh3_dlc25_dwf_malakai_rifle_bullet"
-    out = {table: [] for table in ("battle_personalities",) + PROBE_TABLES}
-    th_weapon = weapons.get(PROBE_THUNDERERS[0])
-    if not th_weapon or PROBE_THUNDERERS[1] not in stats:
-        raise SystemExit(f"rail_probe: no {PROBE_THUNDERERS} in the pack")
-    guns = {"v3": dict(weapon, key=f"{gun['key']}_v3", default_projectile=on_foot),
-            "thunderers": dict(th_weapon, key=f"{gun['key']}_thunderers", use_secondary_ammo_pool=weapon["use_secondary_ammo_pool"])}
-    for name in PROBE_GUNS:
-        out["missile_weapons"].append(guns[name])
-        out["battle_entity_stats"].append(dict(stats[gun["stats"]], key=f"{gun['stats']}_{name}", primary_missile_weapon=guns[name]["key"]))
+    if gun["stats"] not in {r["key"] for r in t.get("battle_entity_stats", [])}:
+        raise SystemExit(f"rail_probe: no {gun['stats']} in the pack")
     pers = t.get("battle_personalities", [])
+    ship = next((r for r in pers if r["key"] == "mtb_bp_malakai_rail_right"), None)
+    if not ship or ship.get("autonomous_rider_hero"):
+        raise SystemExit("rail_probe: the pack's mtb_bp_malakai_rail_right is missing or carries the hero flag: py -3.14 tools/build.py")
+    out = {table: [] for table in ("battle_personalities",) + PROBE_TABLES}
     for seat, tag in PROBE.items():
         how = PROBE_TAGS[tag]
         for r in probe_hired_rows(pers, seat):
             new = dict(r, key=seat_models.probe_key(tag, r["key"]))
             if how["body"]:
                 new["variant"] = spec["rail_variant"]
-            if how["gun"]:
+            if how["gun"] == "ship":
+                new["battle_entity_stats"] = gun["stats"]
+            elif how["gun"]:
                 new["battle_entity_stats"] = f"{gun['stats']}_{how['gun']}"
+            if "hero" in how:
+                new["autonomous_rider_hero"] = how["hero"]
             out["battle_personalities"].append(new)
     return out, layouts
 
 
 def probe_ammo(text):
-    """The session pack's ammunition module: his group counts the probe's guns too (each with its own bullet, one object a shot): PROBE_GUNS."""
+    """The session pack's ammunition module: his group counts the probe's own guns too (PROBE_GUNS; none now: the probe seat fires his shipped
+    weapon, counted in his group on the seats the session names, src/tww3_mtb_ammo.lua mtb_ammo_probe_seats)."""
     gun = json.loads((REPO / "data" / "crew_options.json").read_text(encoding="utf-8"))["malakai_at_rail"]["weapon"]
     m = re.search(r'(\["malakai"\] = \{\["options"\] = \{\["rail"\] = \{[^{]*\["rows"\] = \{\{\["key"\] = "' + gun["key"] + r'", \["per_shot"\] = 1, \["secondary"\] = (true|false)\})', text)
     if not m:
@@ -220,6 +236,8 @@ def build_pack(probe=True):
         if have != set(PROBE):
             raise SystemExit(f"rail_probe: no rows of {PLAN['hire'][1]} in the pack for the probe's seats {sorted(set(PROBE) - have)}")
         for table, rows in tables.items():
+            if not rows:
+                continue
             name = PROBE_FILE if table == "battle_personalities" else f"db{SEP}{table}_tables{SEP}!tww3_mtb_rail_probe"
             lay = layouts[table]
             files[name] = dbtable.encode(rows, [tuple(f) for f in lay["fields"]], lay["version"], table)
@@ -1228,7 +1246,7 @@ class CrewHireSession(ss.ShipSession):
         for s_, tag in pr["seats"].items():
             got_ = lines.get(s_)
             how = tags[tag]
-            want_w = f"{gun}_{how['gun']}" if how["gun"] else hired_w
+            want_w = gun if how["gun"] == "ship" else (f"{gun}_{how['gun']}" if how["gun"] else hired_w)
             ok = bool(rows.get(s_) and got_ and got_[0] == rows[s_] and (got_[1] == mk["rail_variant"]) == how["body"] and got_[2] == want_w)
             facts.append(f"{'ok' if ok else 'FAIL'} {s_} {tag}: {got_} (want {'his body' if how['body'] else 'the crossbowman'}, {want_w})")
         mem_ok = all(f.startswith("ok") for f in facts)
@@ -1240,8 +1258,8 @@ class CrewHireSession(ss.ShipSession):
 
         def n(s_):
             return (shots.get(s_) or (None, None))[1]
-        order = [(seat, "ship", "his own row: his body, hero on, his bullet with a volley of 1 at 180 (the shipped default)")] + \
-                [(s_, t, tags[t]["about"]) for s_, t in pr["seats"].items()] + [(pr["controls"][0], "ctl", "the right side's control: a plain crossbowman (upper deck)")]
+        order = [(seat, "ship", SHIP_ABOUT)] + \
+                [(s_, t, tags[t]["about"]) for s_, t in pr["seats"].items()] + [(pr["controls"][0], "ctl", "the right side's control: a plain crossbowman (lower deck)")]
         table = []
         for s_, tag, about in order:
             got_ = lines.get(s_) or (None, None, None)
@@ -1261,8 +1279,52 @@ class CrewHireSession(ss.ShipSession):
             return ("ok" if mem_ok else "failed"), f"probe memory {'ok' if mem_ok else 'FAILED'}"
         self.row("H (probe)", "seat -> what differs -> variant -> weapon -> shots -> frames at its own shot; the cause: py -3.10 "
                  "tools/tests/crew_hire_session.py _analyse <run> after <run>/probe_look.json {seat: aim|stand} is written from the frames "
-                 "(probe_verdict: volley / volley on his body / body / weapon row / body with his weapon)", text, "see pictures", "probe_table.json")
+                 "(probe_verdict: hero flag / seat / both / neither; judge each seat from its _burst2 / _burst3 frames)", text, "see pictures", "probe_table.json")
         return ("ok" if mem_ok else "failed"), f"probe memory {'ok' if mem_ok else 'FAILED'}; {text}"
+
+    @staticmethod
+    def lord_read(path):
+        """tools/tests/battle_read.lua's dump (mtb.dump: «{lord={k=v, ...}, ...}») -> {field: text} of the lord, or {} without one."""
+        if not path.exists():
+            return {}
+        text = path.read_text(encoding="utf-8")
+        m = re.search(r"lord=\{(.*?)\}, phase=", text)
+        if not m:
+            return {}
+        body = re.sub(r"pos=\{[^}]*\}, ", "", m.group(1))
+        out = {}
+        for part in re.finditer(r"(\w+)=((?:[^,=]|,(?!\s*\w+=))*)", body):
+            out[part.group(1)] = part.group(2).strip()
+        return out
+
+    def lord_rows(self):
+        """L: without any hero flag on his rail rows the lord's unit is still the unit of the character (data/crew_options.json malakai_at_rail._hero).
+        At deployment (<run>/read_crew_hire.txt) against LORD_BASELINE (run 20261128-004857, his row with the flag): the type, commanding, a
+        character and the general, category «Лорд», 29 men, HP max 12580, the same active and passive abilities; full HP at deployment. After the
+        fight (read_crew_hire_after.txt): the unit alive (men > 0), still commanding and a character, its abilities still there; its HP is what the
+        enemy took (reported). The campaign side (Malakai not wounded, still with his force) is safter_battle's. -> (status, text)."""
+        if self.fake:
+            self.row("L (lord)", "the lord's unit at deployment and after the fight against the run with the hero flag", "not measured (fake: no battle)",
+                     "not measured", "read_crew_hire.txt")
+            return "ok", "L: not measured (fake)"
+        dep, after = self.lord_read(self.dir / "read_crew_hire.txt"), self.lord_read(self.dir / "read_crew_hire_after.txt")
+        facts = []
+        for k, want in LORD_BASELINE.items():
+            facts.append((f"deployment {k} = {want}", dep.get(k) == want, dep.get(k)))
+        facts.append(("deployment hp = hpmax", bool(dep) and dep.get("hp") == dep.get("hpmax"), f"{dep.get('hp')}/{dep.get('hpmax')}"))
+        try:
+            alive = int(after.get("men", "0")) > 0
+        except ValueError:
+            alive = False
+        facts.append(("after the fight: alive (men > 0)", alive, after.get("men")))
+        for k in ("type", "commanding", "cco_is_character", "general_is_lord", "active", "passive"):
+            facts.append((f"after the fight {k} as at deployment", bool(after) and after.get(k) == dep.get(k), after.get(k)))
+        ok = all(f[1] for f in facts)
+        text = "; ".join(f"{'ok' if f[1] else 'FAIL'} {f[0]} (saw {f[2]})" for f in facts) + f"; HP after the fight {after.get('hp')}/{after.get('hpmax')} (the enemy's fire)"
+        self.row("L (lord)", "no hero flag on his rail rows and the lord's unit is still the character's: at deployment as in run 20261128-004857 "
+                 "(LORD_BASELINE), after the fight alive, commanding, a character, the same abilities", text, "ok" if ok else "FAILED",
+                 "read_crew_hire.txt, read_crew_hire_after.txt")
+        return ("ok" if ok else "failed"), "L: " + ("ok" if ok else "FAILED " + "; ".join(f[0] for f in facts if not f[1]))
 
     def fake_men(self):
         """The fake has no battle: the men a battle would read, from the crew module's seat plan and the pack's rows (their variants)."""
@@ -1324,7 +1386,7 @@ class CrewHireSession(ss.ShipSession):
             # the rail probe: a fixed window of fire after the crew's first shot (every seat the same chance), the frames at the crew's first fire,
             # his group's start raised for the six men who share it, every armed seat's shots
             seat = mk["seats"][side]
-            shot_frames = [{"seat": s_, "frames": fr, "burst": 3, "gap": 0.4} for s_, fr in SHOT_FRAMES.items()
+            shot_frames = [{"seat": s_, "frames": fr, "burst": 3, "gap": 0.4, "settle": SHOT_SETTLE} for s_, fr in SHOT_FRAMES.items()
                            if s_ == seat or s_ in probe or (probe and s_ in pr["controls"])]
             # the probe: the barge keeps the enemy on its right at 90 m (C.order_side) instead of attacking it, the frames of every probe seat and of
             # the right side's control at their own shots
@@ -1339,7 +1401,10 @@ class CrewHireSession(ss.ShipSession):
                 # shot by his man), then 12 s more, at most FIGHT_LIMIT s; C.order flies the barge to within 120 m of the nearest enemy and attacks it,
                 # inside his rifle's range of 180 m (the crew's crossbows reach as far); the fire frames are taken at HIS first counted shot (else 30 s
                 # into the crew's fire)
-                self.s.battle({"label": "crew_hire", "from_game": True, "ammo_report": True, "fight": FIGHT_LIMIT, "shots": ["right", "left", "wheel_30", "deck", "helm_close"],
+                # centre_high / centre_side: the barge's centre where the unit's own man stands (the upright Malakai of run 20261128-004857);
+                # lord_after: the lord's unit read again after the fight (L)
+                self.s.battle({"label": "crew_hire", "from_game": True, "ammo_report": True, "fight": FIGHT_LIMIT, "lord_after": True,
+                               "shots": ["right", "left", "wheel_30", "deck", "helm_close"] + CENTRE_SHOTS,
                                "seat_shots": [f for f in SEAT_FRAMES if probe or not f.startswith("probe_")], "fight_cam": "right", **extra})
             finally:
                 self.s.save_result = saver
@@ -1366,6 +1431,11 @@ class CrewHireSession(ss.ShipSession):
                  "of three); the probe's seats the same; no frame misplaced, blocked by the rigging or empty",
                  "pictures only (judged by eye); each seat frame: the first candidate the rigging does not block (the analysis at the end)" if not self.fake
                  else "not measured (fake: no battle)", "see pictures" if not self.fake else "not measured", ", ".join(frames))
+        self.row("A (centre)", "the barge's centre (the unit's own man: men_crew_hire.txt «vector 180», at the unit's origin): no second Malakai (run "
+                 "20261128-004857: an upright bare-chested Malakai near the ladder, fists forward as at a wheel, inboard of ap_crew_right_2)",
+                 "pictures only (judged by eye)" if not self.fake else "not measured (fake)", "see pictures" if not self.fake else "not measured",
+                 ", ".join(f"crew_hire_{n_}.png" for n_ in CENTRE_SHOTS))
+        l_status, l_text = self.lord_rows()
         start = None
         m = re.search(rf"{g} {o} (\d+)/(\d+)", str(got.get("ammo_report") or ""))
         if m:
@@ -1382,6 +1452,9 @@ class CrewHireSession(ss.ShipSession):
             h_status = "failed"
         if p_text:
             h_text += "; " + p_text
+        if l_status == "failed":
+            h_status = "failed"
+        h_text += "; " + l_text
         status = "failed" if not a_ok or h_status == "failed" else ("ok" if seats_ok and h_status == "ok" and e_verdict in ("ok", "not measured" if self.fake else "ok") else "differs")
         return status, (f"{h_text}; Malakai from memory: {'; '.join(('ok ' if c['ok'] else 'FAIL ') + c['check'] + ' got ' + str(c['got']) for c in checks)}; seats as the old module chose them: "
                         f"{got.get('seats_ok')} of {want} good, bad {got.get('seats_bad')}; fired {got.get('fired')}, kills {got.get('kills')}, the barge's hp {got.get('hp')}; "
@@ -1405,7 +1478,13 @@ class CrewHireSession(ss.ShipSession):
             reads.append((f"after the battle, select {i + 1}", self.cz("tab_read")))
         self.shoot("s4_tab_after_battle")
         tab_v = self.tab_row("S4.1 (battle)", "after the battle (the campaign Lua anew)", reads, "s4_tab_after_battle.png")
-        base_ok = same and c["bridge"]["attached"] and c2.get("gold") == c.get("gold")
+        # L (campaign): without the hero flag on his rail rows the battle did not wound the character or take him from his force
+        wounded, has_force = barge.get("wounded"), barge.get("has_force")
+        l_ok = self.fake or (wounded is False and has_force is True and barge.get("unit") == "mtb_dwf_cha_malakai_thunderbarge")
+        self.row("L (campaign)", "after the battle Malakai is not wounded, still leads his force, his barge unit is in it", f"wounded {wounded}, force "
+                 f"{has_force}, unit {barge.get('unit')}, strength {barge.get('strength')}" + (" [fake]" if self.fake else ""),
+                 "ok" if l_ok else "FAILED", "s4_tab_after_battle.png")
+        base_ok = same and c["bridge"]["attached"] and c2.get("gold") == c.get("gold") and l_ok
         return ("failed" if tab_v.startswith("FAILED") else "ok" if base_ok and (tab_v == "ok" or tab_v.startswith("not measured")) else "differs"), \
             (f"after the battle: screen by {d.get('how')}; bridge attached {c['bridge']['attached']}; the crew {'as before the battle' if same else 'CHANGED: ' + str(c.get('old'))}; "
              f"the model {g} {c['groups'][g].get('standing')}; gold {c.get('gold')} then {c2.get('gold')} (a load moves nothing); the barge's strength {barge.get('strength')} "
@@ -1849,7 +1928,31 @@ def probe_cause(fires):
     """The rail probe's verdict (PROBE, the shipped seat «ship», the right control «ctl»): fires {tag: True (counted shots AND the aim pose) | False
     (no shot, or shots in the stand pose) | None (not judged)} -> (cause, what it means). The pose has no reading from memory (memreader exposes
     no man's animation; a blind pointer walk inside the one battle could crash it), so «fires» comes from the shots and the look of the frames at
-    the seat's own shot (<run>/probe_look.json, written by whoever judged the pictures: {seat: "aim" | "stand"})."""
+    the seat's own shot (<run>/probe_look.json, written by whoever judged the pictures: {seat: "aim" | "stand"}). Since run 20261128-004857: ship =
+    the shipped row (flag OFF) on his own seat ap_crew_right_1, h = the old row (flag ON, the same weapon) on ap_crew_right_3; the older runs' tags
+    (b, g, bg, bt) go to probe_cause_20261128."""
+    if "h" not in fires:
+        return probe_cause_20261128(fires)
+    if not fires.get("ctl"):
+        return "not measured", "the right side's control crossbowman did not aim and fire: the enemy was not on the right in range (C.order_side)"
+    if fires.get("ship") is None or fires.get("h") is None:
+        return "not judged", "a seat without a look (probe_look.json) or without its frames"
+    ship, h = fires["ship"], fires["h"]
+    if ship and not h:
+        return "hero flag", ("the flag alone stops the aim (h: the same row and weapon, flag on, stands; his seat with it off aims): the shipped "
+                             "row (flag off) is right")
+    if ship and h:
+        return "neither", ("his seat aims with the flag off and the flag on another seat aims too: last run's standing was the old weapon (volley 1 "
+                           "bullet) together with the flag, or chance; the shipped row aims, keep it")
+    if not ship and h:
+        return "seat", ("his own seat ap_crew_right_1 stands although its row is the one that aims on ap_crew_right_3 (h, flag on, aims too): the "
+                        "seat itself (its place, the rigging net over seats 0-1, the angle to the enemy); next: his row on ap_crew_right_2 / _3")
+    return "flag and seat", ("both stand: the flag stops the aim on ap_crew_right_3 (bg aimed there with it off in run 20261128-004857) and his own "
+                             "seat stands even without it: the seat too")
+
+
+def probe_cause_20261128(fires):
+    """The verdict of runs 20261128-000326 and -004857 (tags ship = his row with volley 1 and the flag, b, g, bg, bt)."""
     if not fires.get("ctl"):
         return "not measured", "the right side's control crossbowman did not aim and fire: the enemy was not on the right in range (C.order_side)"
     if any(fires.get(t) is None for t in ("ship", "b", "g", "bg", "bt")):
@@ -1857,21 +1960,24 @@ def probe_cause(fires):
     ship, b, g, bg, bt = (fires[t] for t in ("ship", "b", "g", "bg", "bt"))
     if ship and not bg and not g:
         return "volley", ("his volley of 3 keeps any man on the lower deck out of the aim pose (g: a crossbowman with it, bg: his body with it); "
-                          "volley 1 (the shipped default) fixes it")
+                          "volley 1 fixes it")
     if ship and not bg and g:
-        return "volley on his body", "volley 3 stops only his body (bg), a crossbowman fires it (g); volley 1 (shipped) fixes his seat"
+        return "volley on his body", "volley 3 stops only his body (bg), a crossbowman fires it (g); volley 1 fixes his seat"
     if ship:
         return "fixed, cause other than the volley", ("his seat aims with volley 1 although volley 3 aims too on g and bg: the hero flag (on on his "
-                                                      "seat only) or chance; keep the default, compare the frames")
+                                                      "seat only) or chance; compare the frames")
+    if b and bt and g and bg:
+        return "hero flag or seat", ("every probe seat aims (b, g, bg with his rifle and volley 3, bt) and only his own row stands: what it has and "
+                                     "bg lacks is the hero flag and the seat ap_crew_right_1 (run 20261128-004857; the next probe separates them)")
     if not b and not bt:
         return "body", ("his body on the lower deck stands whatever it holds (b: the crossbow, bt: the thunderers' rifle): his definition "
                         "(mtb_v_malakai_rail: props, slot order without a shield slot, scale 1.15), not his weapon")
     if b and bt and not g:
         return "weapon row", ("his on-foot rifle stops even a crossbowman (g) and volley 1 did not help (ship): another field of his bullet "
-                              "(expiry_range -1, mass 25, marksmanship 70, calibration 150/0.8, reload 7, muzzle 110) or of his weapon")
+                              "or of his weapon")
     if b and bt and g:
         return "body with his weapon / hero", ("each half fires alone (b, g) and his body fires a stock rifle (bt): only his body WITH his weapon "
-                                               "stands; volley 1 did not help: the hero flag of his row (bg is off and stood too: then the pair itself)")
+                                               "stands; volley 1 did not help: the hero flag of his row")
     return "mixed", f"no single cause fits: {fires}"
 
 
@@ -2346,12 +2452,14 @@ def plan_text(args, limit):
         "     the fire frames at that shot; the report's part «malakai rail <left>/90 shots N>0», the riflemen's part starts at the panel's number;",
         "     overview frames right, left, wheel_30, deck, helm_close; his three frames mal_right (aft_tent), mal_right_from_right (far_out),",
         "     mal_right_from_deck (deck_aft), seat1_left, placed from the men's own positions;",
-        "     the rail probe (right side): his seat ap_crew_right_1 the shipped volley 1 at 180; ap_crew_right_0 b (his body, crossbow),",
-        "     ap_crew_right_2 g (crossbowman, his on-foot rifle: volley 3, 180), ap_crew_right_3 bg (his body, his on-foot rifle, hero off),",
-        "     ap_crew_right_upper_0 bt (his body, thunderers' rifle), ap_crew_right_upper_1 the control crossbowman; the barge keeps the enemy",
-        "     abeam on its right at 90 m (C.order_side, no attack), 75 s of fire after the crew's first shot; each seat's probe_<tag>_from_deck",
-        "     and _from_right at ITS OWN counted shot, a burst of three at a tenth of the speed; the table seat -> variant -> weapon -> shots ->",
-        "     frames (probe_table.json); the analysis drops a blocked or empty (no detail: fog) candidate; E: the start ammunition against the panel's);",
+        "     the rail probe (right side): his seat ap_crew_right_1 the SHIPPED row (his on-foot rifle copy and bullet, volley 3 at 180, hero",
+        "     flag OFF); ap_crew_right_3 h: the OLD row (his body, the flag ON) with the same new rifle; ap_crew_right_2 the control crossbowman,",
+        "     every other seat a plain crossbowman; the barge keeps the enemy abeam on its right at 90 m (C.order_side, no attack), 75 s of fire",
+        "     after the crew's first shot; each seat's frames at ITS OWN counted shot after a settle of 1.2 s, a burst of three at a tenth of the",
+        "     speed (judge _burst2 / _burst3); the table seat -> variant -> weapon -> shots -> frames (probe_table.json); centre_high and",
+        "     centre_side at deployment (the unit's own man at the barge's centre); L: the lord read at deployment and after the fight (alive,",
+        "     commanding, a character, abilities, HP) against run 20261128-004857, after the battle Malakai not wounded and with his force;",
+        "     the analysis drops a blocked or empty (no detail: fog) candidate; E: the start ammunition against the panel's);",
         "     the campaign Lua again; D: «Манекен» demolished by the panel's round button (the game's refund on the slot, the tooltip, the",
         "     treasury), the panel closed; C/D: turn end 4: the turn start's messages answered, the HUD's «!», the first open BY THE HUD'S HANDLER",
         "     (FAILED if it does not open with nothing in the way), its foot (the crossbows leaving), «Пусто» by the game's timer 0.5 s after the open",

@@ -66,8 +66,8 @@ if BROKEN == ["swap_models"]:     # the model check must catch it
     seat_models.swap_malakai_variants(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"], "mtb_bp_helm_crew")
 if BROKEN == ["no_rail_weapon"]:     # the fire check must catch it
     seat_models.break_rail_weapon(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"])
-if BROKEN == ["rail_volley"]:     # the volley check must catch it (the crew table's FIRE_POS: tools/seat_models.py RAIL_MAX_VOLLEY)
-    seat_models.break_rail_volley(TABLES, RAIL["weapon"]["key"])
+if BROKEN == ["rail_hero"]:     # the flag check must catch it (tools/seat_models.py RAIL_HERO: run 20261128-004857)
+    seat_models.break_rail_hero(TABLES, ["mtb_bp_malakai_rail_left", "mtb_bp_malakai_rail_right"])
 MODELS = seat_models.seat_models(FILES, TABLES)
 failed = 0
 
