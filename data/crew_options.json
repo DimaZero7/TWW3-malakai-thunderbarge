@@ -229,25 +229,6 @@
     "name": "Стрелки",
     "about": "12 мест: по бортам вдоль палубы и на носу."
    },
-   "boost": {
-    "buildings": [
-     "crew_weapons_1",
-     "crew_weapons_2",
-     "crew_weapons_3"
-    ],
-    "steps": [
-     {
-      "calibration_area": 0.95
-     },
-     {
-      "calibration_area": 0.9
-     },
-     {
-      "calibration_area": 0.85
-     }
-    ],
-    "_note": "Accuracy of this group only: own projectile rows per level, seat rows point at them. A smaller calibration area is a tighter spread."
-   },
    "card_frame": "gold"
   },
   "cannons": {
@@ -272,7 +253,8 @@
      "ui": {
       "name": "Пушка барки",
       "card": "wh_main_dwf_cannon",
-      "about": "Тяжёлое ядро, бьёт по одной цели."
+      "about": "Тяжёлое ядро, бьёт по одной цели.",
+      "gram": "f"
      },
      "upkeep_from": {
       "unit": "wh_main_dwf_art_cannon",
@@ -316,7 +298,8 @@
      "ui": {
       "name": "Органное орудие",
       "card": "wh_main_dwf_organ_gun",
-      "about": "Четыре ствола подряд, самая большая дальность."
+      "about": "Четыре ствола подряд, самая большая дальность.",
+      "gram": "n"
      },
      "upkeep_from": {
       "unit": "wh_main_dwf_art_organ_gun",
@@ -339,7 +322,8 @@
      "ui": {
       "name": "Пулемёт",
       "card": "wh_main_dwf_gyrocopter",
-      "about": "Очередь из восьми пуль с малым взрывом."
+      "about": "Очередь из восьми пуль с малым взрывом.",
+      "gram": "m"
      },
      "upkeep_from": {
       "unit": "wh_main_dwf_veh_gyrobomber",
@@ -362,7 +346,8 @@
      "ui": {
       "name": "Огненная пушка",
       "card": "wh_main_dwf_flame_cannon",
-      "about": "Огненные снаряды очередью, большая дальность."
+      "about": "Огненные снаряды очередью, большая дальность.",
+      "gram": "f"
      },
      "upkeep_from": {
       "unit": "wh_main_dwf_art_flame_cannon",
@@ -408,31 +393,10 @@
    },
    "ui": {
     "name": "Пушки",
-    "about": "2 орудия в носу, по одному на борт. Нужны орудийные порты и сигнальная система."
+    "about": "2 орудия в носу, по одному на борт. Нужны орудийные порты."
    },
    "mount": "empty",
    "mount_name": "орудийные порты",
-   "requires": {
-    "building": "support_radius_1",
-    "name": "сигнальная система"
-   },
-   "boost": {
-    "buildings": [
-     "support_radius_1",
-     "support_radius_2"
-    ],
-    "steps": [
-     {
-      "effective_range": 1.1,
-      "calibration_area": 0.9
-     },
-     {
-      "effective_range": 1.2,
-      "calibration_area": 0.8
-     }
-    ],
-    "_note": "Range and accuracy of the guns only, of each weapon stock numbers: 100 -> 110 -> 120."
-   },
    "card_frame": "blue"
   },
   "cupolas": {
@@ -628,7 +592,8 @@
      "ui": {
       "name": "Команда",
       "card": "wh_main_dwf_warriors",
-      "about": "Кочегар и дозорный у печки: на борту всегда."
+      "about": "Кочегар и дозорный у печки: на борту всегда.",
+      "gram": "f"
      }
     }
    },
@@ -660,7 +625,8 @@
      "ui": {
       "name": "Гарпун",
       "own_card": "card_harpoon",
-      "about": "1 выстрел за бой, дальность 300 м, как на стоковой барке."
+      "about": "1 выстрел за бой, дальность 300 м, как на стоковой барке.",
+      "gram": "m"
      },
      "upkeep_from": {
       "unit": "wh3_dlc25_dwf_veh_thunderbarge",

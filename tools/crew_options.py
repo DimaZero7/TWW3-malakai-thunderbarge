@@ -480,9 +480,6 @@ def building_bindings(t, stock):
     followed |= {prefix + s for b in (CONFIG.get("bonus") or {}).values() for line in b["lines"] for s in line["keys"]}
     # the building that makes the barge (src/tww3_mtb_crew.lua, has_barge) is followed even when it unlocks no crew option
     followed.add(prefix + CONFIG["auto_active"][0])
-    for group in CONFIG["groups"].values():
-        if group.get("requires"):
-            followed.add(prefix + group["requires"]["building"])
     chains = {rows[key]["chain"] for key in followed}
     levels = {key: {"chain": r["chain"], "level": r["level"]} for key, r in rows.items() if r["chain"] in chains and r["visible_in_ui"]}
     return bindings, levels, sorted(followed)
@@ -657,8 +654,6 @@ def extend(t, stock, unit, barge, table_name_check=True):
         for field in ("always", "off_bundle", "mount", "no_panel"):
             if group.get(field):
                 data["groups"][group_key][field] = group[field]
-        if group.get("requires"):
-            data["groups"][group_key]["requires"] = prefix + group["requires"]["building"]
         ammo[group_key] = {}
         for key, opt in group["options"].items():
             rows_of_option, definition_files = option_rows(group_key, key, opt, group, stock, t, stock_seat, details, ammo, own_stats)

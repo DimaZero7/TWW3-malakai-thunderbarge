@@ -100,8 +100,7 @@ def load():
 def crew_config(base, rows):
     """data/crew_options.json as the build reads it, its building sections from the tree (rows["crew_config"]): the bindings of crew options to levels,
     the levels that set an option at once, the crew's bonuses per group (bonus: lines, percents, the variants of the projectile rows; the cargo's
-    old multiplier and the per-level boosts are gone: stage 5), the abilities' levels, the names. The groups' own requirement of
-    another building (the guns: signals) is not in the tree and goes. The sections of the old chains (new_chains, building_edits, building_requires,
+    old multiplier and the per-level boosts are gone: stage 5), the abilities' levels, the names. The sections of the old chains (new_chains, building_edits, building_requires,
     building_effects, building_lines) are emptied: the tree's rows replace them."""
     cfg = copy.deepcopy(base)
     crew = rows["crew_config"]
@@ -116,9 +115,6 @@ def crew_config(base, rows):
     cfg["building_edits"] = {"_about": "the tree's rows (tools/tree_export.mjs) replace this section"}
     cfg["building_effects"] = {}
     cfg["no_auto_line"] = []
-    for group_key, group in cfg["groups"].items():
-        group.pop("requires", None)
-        group.pop("boost", None)
     for key, spec in cfg["abilities"].items():
         if not key.startswith("_"):
             spec["enabled_by"] = list(crew["abilities"].get(key, []))

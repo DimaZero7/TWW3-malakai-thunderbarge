@@ -1026,7 +1026,9 @@ function I.place_read(a)
     for _, g in ipairs(a.groups or {}) do
       local row = col0 and col0.rows and col0.rows[g]
       if row then
-        rows_read[g] = {padlock = vis(uic_of(row.padlock)), name = drawn(row.name), state = drawn(row.state), tip = tip(row.hit).text,
+        -- the tooltip as the game's own component holds it (GetTooltipText; tip_from 'game'), the wrapper's only when the game would not answer
+        local t = tip(row.hit)
+        rows_read[g] = {padlock = vis(uic_of(row.padlock)), name = drawn(row.name), state = drawn(row.state), tip = t.text, tip_from = t.from,
                         waiting = vis(uic_of(row.waiting)), box = box(row.hit, 4)}
       end
       local set = col0 and col0.crew and col0.crew[g]

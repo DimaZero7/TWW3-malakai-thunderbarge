@@ -50,6 +50,8 @@ export const TEXT = {
     text_line: {size: 16, colour: '#FFF8D7', nowrap: true, cat: 'body_12', pt: 12},
     text_line_grey: {size: 16, colour: '#A99F89', preset: 'ui_font_faded_grey_beige', nowrap: true, cat: 'body_12', pt: 12},
     text_copper: {size: 16, colour: '#FFE77F', preset: 'help_page_link_inactive', nowrap: true, cat: 'body_12', pt: 12},
+    // the words in a crew's clip place until the clip is there (panel.js movieHolder): one grey line centred on the dark plate
+    text_movie: {size: 16, colour: '#A99F89', preset: 'ui_font_faded_grey_beige', align: 'center', nowrap: true, cat: 'body_12', pt: 12},
     text_note: {size: 16, line: 20, colour: '#A99F89', preset: 'ui_font_faded_grey_beige', valign: 'top', cat: 'body_12', pt: 12},
     // ink on the parchment, for the turns written on the drawing: a layout the mod does not have yet (tools/crew_ui.py would get it)
     text_ink: {size: 20, colour: '#4D3019', preset: 'ui_font_brown', bold: true, nowrap: true, font: 'header', align: 'center', cat: 'header_14', pt: 15},

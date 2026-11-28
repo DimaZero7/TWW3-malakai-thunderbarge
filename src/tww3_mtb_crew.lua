@@ -522,12 +522,6 @@ function M.ammo_mod()
     return mod
 end
 
--- The other building the group's weapons need, besides the bay.
-function M.requires_ok(group)
-    local key = CONFIG.groups[group].requires
-    return not key or is_built(key)
-end
-
 -- Has the group its bay? The building of its mount option makes it. A group without a mount always has.
 function M.mount_ready(group)
     local spec = CONFIG.groups[group]
@@ -572,7 +566,6 @@ function M.choose(group, option)
     if not open[option] then return false, 'locked ' .. tostring(option) end
     if not M.mount_ready(group) then return false, 'no mount ' .. group end
     if option == CONFIG.groups[group].start and CONFIG.groups[group].mount then return false, 'not a choice ' .. option end
-    if option ~= CONFIG.groups[group].mount and not M.requires_ok(group) then return false, 'needs another building ' .. group end
     local current, order = M.get()[group], cm:get_saved_value(ORDER .. group)
     if M.changed(group) then
         if order and option == current then
@@ -684,21 +677,20 @@ function M.reconcile()
     for group, option in pairs(M.orders()) do
         if by_model and owned(group) then
             -- an order of the old panel left in a save: the bridge has taken it into the model
-        elseif not open[group][option] or not M.mount_ready(group) or (option ~= CONFIG.groups[group].mount and not M.requires_ok(group)) then
+        elseif not open[group][option] or not M.mount_ready(group) then
             drop_order(group, true)
             log('order gone with its building ' .. group .. '=' .. option)
         end
     end
     for group, spec in pairs(CONFIG.groups) do
-        local needs_more = active[group] ~= spec.start and active[group] ~= spec.mount and not M.requires_ok(group)
         if by_model and owned(group) then
             -- the model's
-        elseif not open[group][active[group]] or (active[group] ~= spec.start and not M.mount_ready(group)) or needs_more then
+        elseif not open[group][active[group]] or (active[group] ~= spec.start and not M.mount_ready(group)) then
             local option = spec.start
             if M.mount_ready(group) then
                 for _, item in ipairs(kept) do
                     for _, binding in ipairs(CONFIG.buildings[item.key] or {}) do
-                        if binding.group == group and (binding.option == spec.mount or M.requires_ok(group)) then option = binding.option end
+                        if binding.group == group then option = binding.option end
                     end
                 end
             end

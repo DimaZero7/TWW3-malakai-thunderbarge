@@ -2135,6 +2135,20 @@ function fake_load_crew(src)
     -- a break may leave some seats as the last write had them (place_stock: the write skips a place's seats)
     -- (the written seats outlive the module's reload after a battle, as the game's seat list does: fake_last_plan)
     if fake_skip_seats and fake_last_plan then for s in pairs(fake_skip_seats) do plan[s] = fake_last_plan[s] end end
+    -- a break may write every seat's row without its bonus code while the bonus buildings stand (s5_unboosted: the stage-5 rows not taken)
+    if fake_unboost then
+      local sub = string.sub_lua or string.sub
+      local codes = {}
+      for _, g in ipairs({'rifles', 'cannons', 'bombs', 'cupolas'}) do
+        local ok, code = pcall(C.boost_code, g)
+        if ok and type(code) == 'string' and code ~= '' then codes[#codes + 1] = '_' .. code end
+      end
+      for s, r in pairs(plan) do
+        for _, tail in ipairs(codes) do
+          if #r > #tail and sub(r, #r - #tail + 1) == tail then plan[s] = sub(r, 1, #r - #tail); break end
+        end
+      end
+    end
     C.last_plan, fake_last_plan = plan, plan
     -- the hull's mount row the write would point the land unit at (src/tww3_mtb_crew.lua write_mounts: its rule over get()), what the game's
     -- memory then holds (crew_hire_session.lua I.hull_read); a break may hold it (hull_stuck: the first write's hull stays)
@@ -2144,6 +2158,8 @@ function fake_load_crew(src)
         .. ((choice.bombs == 'none' or choice.bombs == 'empty') and 'b' or '')
     end
     core:svr_save_string('mtb_crew_ammo_mod', tostring(C.ammo_mod()))
+    -- stage 5: each group's percent as the real apply writes it (src/tww3_mtb_crew.lua), or the fake battle falls back to the old multiplier
+    core:svr_save_string('mtb_crew_ammo_pct', 'pct;' .. C.ammo_pct())
     C.status = 'applied'
     return true
   end

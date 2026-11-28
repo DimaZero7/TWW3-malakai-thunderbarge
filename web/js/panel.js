@@ -36,18 +36,47 @@ function size(c, w, h) { c.Resize(Math.floor(w + 0.5), Math.floor(h + 0.5)); }
 function at(c, x, y) { c.SetDockOffset(Math.floor(x + 0.5), Math.floor(y + 0.5)); }
 function image(parent, id, path, x, y, w, h) { const c = make(parent, id, 'image'); c.SetImagePath(path, 0); size(c, w, h); at(c, x, y); return c; }
 function text(parent, id, layout, x, y, w, h, value) { const c = make(parent, id, layout); size(c, w, h); at(c, x, y); c.SetStateText(value || ''); return c; }
-// a line of text that may be longer than its box: cut at a word with "…", the whole of it in the tooltip (uic:TextDimensions)
-function fitLine(c, value) {
+// A game text's first n visible characters with "…", its colour tags kept: the tags up to the cut as they stand, the ellipsis in the colour the cut
+// is in, every tag still open closed after it. The cut never falls inside a tag (run 20261128-025605: a grey line cut by characters, tags
+// included, could show «[[col…» or lose its [[/col]]).
+const TAG = /\[\[[^\]]*\]\]/g;
+function cutTagged(value, n) {
+    let out = '', seen = 0, open = 0, i = 0;
+    while (i < value.length) {
+        TAG.lastIndex = i;
+        const m = TAG.exec(value);
+        if (m && m.index === i) {
+            out += m[0];
+            open = Math.max(0, open + (m[0].startsWith('[[/') ? -1 : 1));
+            i += m[0].length;
+            continue;
+        }
+        if (seen >= n) break;
+        out += value[i];
+        seen++;
+        i++;
+    }
+    return out + '…' + '[[/col]]'.repeat(open);
+}
+// a line of text that may be longer than its box: the first of the shorter wordings that fits, else the last one (or the line) cut at a word with
+// "…"; whatever is shown short, the whole line in the tooltip (uic:TextDimensions). The visible text is measured and cut, never its tags.
+function fitLine(c, value, shorter = []) {
     c.SetStateText(value);
     c.SetTooltipText('', true);
     if (!value || c.TextDimensions()[0] <= c.Width()) return;
-    let lo = 0, hi = value.length;
+    for (const s of shorter) {
+        c.SetStateText(s);
+        if (c.TextDimensions()[0] <= c.Width()) { c.SetTooltipText(value, true); return; }
+    }
+    const last = shorter.length ? shorter[shorter.length - 1] : value, seen = last.replace(TAG, '');
+    const cut = n => cutTagged(last, seen.slice(0, n).replace(/[\s,.:;]+\S*$/, '').length);
+    let lo = 0, hi = seen.length;
     while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
-        c.SetStateText(value.slice(0, mid).replace(/[\s,.:;]+\S*$/, '') + '…');
+        c.SetStateText(cut(mid));
         if (c.TextDimensions()[0] <= c.Width()) lo = mid; else hi = mid - 1;
     }
-    c.SetStateText(value.slice(0, lo).replace(/[\s,.:;]+\S*$/, '') + '…');
+    c.SetStateText(cut(lo));
     c.SetTooltipText(value, true);
 }
 
@@ -87,7 +116,12 @@ export function titlePlate(parent, cx, cy, half, value) {
 
 // Numbers as the game's Russian texts write them: the percent sign close to the number («+15%», local_ru has no «+15 %»), a decimal comma («16,6»)
 export const gameText = s => String(s ?? '').replace(/(\d) %/g, '$1%').replace(/(\d)\.(\d)/g, '$1,$2');
-const num = v => gameText(String(v));
+// a stat's value as the unit window draws it: at most one decimal, half up (run 20261128-025605: the game's float32 9.9 came out «9,899…»)
+const num = v => {
+    if (typeof v !== 'number') return gameText(String(v));
+    const t = Math.floor(Math.abs(v) * 10 + 0.5);
+    return gameText((v < 0 && t ? '-' : '') + String(Math.floor(t / 10)) + (t % 10 ? '.' + (t % 10) : ''));
+};
 
 // keep: what a screen built again takes over from the one before (the tab, the tree's place and zoom)
 export function makePanel(root, M, data, art, blueprint, flags, cards = {}, keep = {}) {
@@ -389,7 +423,7 @@ function paintShipColumn(view, M, col) {
     paintNews(col.sheet, col.layers, M);
     const newsPlaces = M.news_places();         // opened by the turn, or a new kind in a place already open
     for (const [g, row] of Object.entries(col.rows)) {
-        const st = crewState(M, g), w = M.crew_words(g);
+        const st = crewState(M, g), w = M.crew_words(g, (st.ordered || st.standing || {}).key);
         const opener = M.place_opener(g);
         const shown = st.stand ? st.standing : st.coming ? st.ordered : null;
         row.card.SetImagePath(shown && shown.unit_card ? shown.unit_card.picture : LAYOUTS + 'card_empty.png', 0);
@@ -408,7 +442,10 @@ function paintShipColumn(view, M, col) {
             : closing ? `[[col:ui_font_faded_grey_beige]]${M.CLOSING}[[/col]]`
             : st.ordered ? (st.ordered.empty ? `${w.who} ${w.leave} в начале хода` : `${st.ordered.name}: ${w.come} в начале хода`)
             : st.nobody ? `[[col:ui_font_faded_grey_beige]]${w.nobody}[[/col]]` : st.standing.name;
-        fitLine(row.state, line);
+        // an order's line rarely fits the column (run 20261128-025605: «Пушка барки: встанут в порты в…», the ellipsis ate «в начале хода»): the
+        // hourglass on its card already says «at the turn's start», so a shorter wording keeps the meaning, the whole sentence in the tooltip
+        const shorter = !st.place || closing || !st.ordered ? [] : st.ordered.empty ? [`${w.who} ${w.leave}`] : [`${st.ordered.name}: ${w.come}`, `${st.ordered.name}: в найме`];
+        fitLine(row.state, line, shorter);
         row.hit.SetTooltipText(closing || (row.state.GetStateText() !== line ? line : ''), true);
     }
 }
@@ -746,6 +783,10 @@ function fillInfoTip(t, content) {
 // a crew is 11 dwarfs on the barge's seats, those numbers belong to the barge, and the source unit's would be untrue. The stats are the crew's own
 // weapon as the mod builds it (build/web/data.json, numbers: tools/crew_ui.py group_numbers), the ammunition with the cargo hold's bonus that stands,
 // the accuracy with the bonus of the shooters' buildings that stand.
+// The words in a clip's place until its file is there: a text component of the dark plate, so the game draws them too (run 20261128-025605: the
+// page's placeholder was the page's own, the game showed an empty black box). The page hides it when its clip plays (gameui.js SetMovie).
+export const MOVIE_HOLDER = 'Здесь будет видео из игры';
+function movieHolder(video, w, h) { return text(video, 'holder', 'text_movie', 0, Math.round((h - 24) / 2), w, 24, MOVIE_HOLDER); }
 const UNIT_INFO_W = 290;
 function unitInfo(parent, id, spec, flags = {}) {
     const D = 'ui/skins/default/', W = UNIT_INFO_W, o = spec.option, n = o.numbers || {}, group = spec.group_data;
@@ -761,7 +802,8 @@ function unitInfo(parent, id, spec, flags = {}) {
         const video = make(panel, 'video', 'movie');
         size(video, vw, vh);
         at(video, 14, y + 2);
-        video.SetMovie(['.webm', '.mp4'].map(ext => '/art/' + spec.movie + ext), 'Здесь будет видео из игры');
+        video.SetMovie(['.webm', '.mp4'].map(ext => '/art/' + spec.movie + ext));
+        movieHolder(video, vw, vh);
         info.video = video;
         y += vh + 8;
     };
@@ -911,7 +953,7 @@ function unitDyn(M, data, group, option, opt) {
     const now = M.crew(group), order = M.crew_order(group);
     return {bonus: FX.crewBonuses(crewSources(data, key => M.game.has_building(key), key => M.game.standing(key)), group),
             reason: opt.unlocked ? '' : `Откроет постройка «${opt.building.name}»`,
-            state: option === order ? `В найме: ${M.crew_words(group).come} в начале хода` : option === now ? M.crew_words(group).stand : ''};
+            state: option === order ? `В найме: ${M.crew_words(group, option).come} в начале хода` : option === now ? M.crew_words(group, option).stand : ''};
 }
 
 // The game's unit information panel of an army unit (ui/common ui/unit_information.twui.xml): here its numbers are true, it is an ordinary unit of the
@@ -993,7 +1035,8 @@ function demoTip(parent, id, x, bottom, spec) {
     const video = make(tip, 'video', 'movie');
     size(video, vw, vh);
     at(video, pad, pad);
-    video.SetMovie(['.webm', '.mp4'].map(ext => '/art/' + spec.movie + ext), 'Здесь будет видео из игры');
+    video.SetMovie(['.webm', '.mp4'].map(ext => '/art/' + spec.movie + ext));
+    movieHolder(video, vw, vh);
     text(tip, 'tip_head', 'text_head', pad, pad + vh + 8, vw, 32, spec.head);
     const body = text(tip, 'tip_text', 'text_body', pad, pad + vh + 8 + 34, vw, 20, spec.text);
     const edge = make(tip, 'tip_edge', 'frame_edge');
@@ -1625,8 +1668,9 @@ export function crewState(M, g) {
 }
 
 function refreshCrewArea(view, M, c) {
-    const g = c.group, w = M.crew_words(g);
+    const g = c.group;
     const {place: shown, now, order, options, standing, ordered, nobody, coming} = crewState(M, g);
+    const w = M.crew_words(g, (ordered || standing || {}).key);
     c.area.SetVisible(shown);
     if (!shown) c.open = false;
     c.pick.SetVisible(shown && c.open);

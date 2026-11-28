@@ -82,7 +82,12 @@ local function gameText(s)
     return s
 end
 UI.gameText = gameText
-local function num(v) return gameText(str(v)) end
+-- a stat's value as the unit window draws it: at most one decimal, half up (panel.js num; the game's float32 9.9 is 9.8999996...)
+local function num(v)
+    if type(v) ~= 'number' then return gameText(str(v)) end
+    local t = floor(abs(v) * 10 + 0.5)
+    return gameText(((v < 0 and t > 0) and '-' or '') .. str(floor(t / 10)) .. ((t % 10 ~= 0) and ('.' .. str(t % 10)) or ''))
+end
 
 -- the page's constants in one table (a Lua 5.1 function has at most 60 upvalues)
 local K = {
@@ -135,21 +140,69 @@ local function width(c) local w = c:TextDimensions(); return w end
 local function tall(c) local _, h = c:TextDimensions(); return h end
 UI.make, UI.size, UI.at, UI.image, UI.text = make, size, at, image, text
 
--- a line of text that may be longer than its box: cut at a word with "…", the whole of it in the tooltip
-local function fitLine(c, value)
+-- A game text as its parts: {tag = '[[...]]'} or {ch = one visible character} (panel.js TAG)
+local function tagged(value)
+    local parts, i, n = {}, 1, #value
+    while i <= n do
+        local a, b = sfind(value, '[[', i, true)
+        local close = a and sfind(value, ']]', a + 2, true)
+        local stop = (a and close) and a - 1 or n
+        if stop >= i then
+            for _, ch in ipairs(chars(ssub(value, i, stop))) do parts[#parts + 1] = {ch = ch} end
+        end
+        if not (a and close) then break end
+        -- a tag is [[ and what follows up to the first ]] (no ] inside, as the page's /\[\[[^\]]*\]\]/)
+        local inner = ssub(value, a + 2, close - 1)
+        if sfind(inner, ']', 1, true) then
+            for _, ch in ipairs(chars(ssub(value, a, a + 1))) do parts[#parts + 1] = {ch = ch} end
+            i = a + 2
+        else
+            parts[#parts + 1] = {tag = ssub(value, a, close + 1)}
+            i = close + 2
+        end
+    end
+    return parts
+end
+-- panel.js cutTagged: the first n visible characters with "…", the tags up to the cut kept, every tag still open closed after it
+local function cutTagged(parts, n)
+    local out, seen, open = {}, 0, 0
+    for _, p in ipairs(parts) do
+        if p.tag then
+            out[#out + 1] = p.tag
+            open = max(0, open + (ssub(p.tag, 1, 3) == '[[/' and -1 or 1))
+        else
+            if seen >= n then break end
+            out[#out + 1] = p.ch
+            seen = seen + 1
+        end
+    end
+    return table.concat(out) .. '…' .. string.rep('[[/col]]', open)
+end
+-- a line of text that may be longer than its box: the first of the shorter wordings that fits, else the last one (or the line) cut at a word with
+-- "…"; whatever is shown short, the whole line in the tooltip. The visible text is measured and cut, never its tags (panel.js fitLine).
+local function fitLine(c, value, shorter)
     c:SetStateText(value)
     c:SetTooltipText('', true)
     if not value or value == '' or width(c) <= c:Width() then return end
-    local cs = chars(value)
+    shorter = shorter or {}
+    for _, s in ipairs(shorter) do
+        c:SetStateText(s)
+        if width(c) <= c:Width() then c:SetTooltipText(value, true); return end
+    end
+    local parts = tagged(#shorter > 0 and shorter[#shorter] or value)
+    local cs = {}
+    for _, p in ipairs(parts) do if p.ch then cs[#cs + 1] = p.ch end end
+    local function cut(k) return cutTagged(parts, #chars(cutWord(cs, k))) end
     local lo, hi = 0, #cs
     while lo < hi do
         local mid = math.ceil((lo + hi) / 2)
-        c:SetStateText(cutWord(cs, mid) .. '…')
+        c:SetStateText(cut(mid))
         if width(c) <= c:Width() then lo = mid else hi = mid - 1 end
     end
-    c:SetStateText(cutWord(cs, lo) .. '…')
+    c:SetStateText(cut(lo))
     c:SetTooltipText(value, true)
 end
+UI.fit_line, UI.num = fitLine, num       -- tools/ui_layout_check.py tries them on cut tags and float32 values
 
 -- Across (panel.js infoLeft): right of what it stands by when it fits inside the panel, else left of it when that fits inside the panel; fitting on
 -- neither side, against the panel's inner edge; never out of the screen. Offsets from the panel's frame.
@@ -209,6 +262,10 @@ function UI.foot_text(view)
     end
     return table.concat(out, ' ')
 end
+
+-- The words in a clip's place (panel.js movieHolder): a text component of the movie's dark plate, so the game shows what the page shows
+UI.MOVIE_HOLDER = 'Здесь будет видео из игры'
+local function movieHolder(video, w, h) return text(video, 'holder', 'text_movie', 0, round((h - 24) / 2), w, 24, UI.MOVIE_HOLDER) end
 
 -- The title plate (panel.js titlePlate): the game's panel_title_large.png and its text as one component, the text in the plate's dark field,
 -- its ink centred there, smaller when the field is too small for it. The ink's measure is an engine unknown (src/tww3_mtb_ship_uic.lua InkDimensions).
@@ -475,7 +532,8 @@ function UI.make_panel(env)
         local newsPlaces = M.news_places()
         for _, g in ipairs(col.row_order) do
             local row = col.rows[g]
-            local st, w = crewState(g), M.crew_words(g)
+            local st = crewState(g)
+            local w = M.crew_words(g, (st.ordered or st.standing or {}).key)
             local opener = M.place_opener(g)
             local shown = st.stand and st.standing or (st.coming and st.ordered or nil)
             row.card:SetImagePath(shown and shown.unit_card and shown.unit_card.picture or K.LAYOUTS .. 'card_empty.png', 0)
@@ -494,7 +552,13 @@ function UI.make_panel(env)
             elseif st.ordered then line = st.ordered.empty and (w.who .. ' ' .. w.leave .. ' в начале хода') or (st.ordered.name .. ': ' .. w.come .. ' в начале хода')
             elseif st.nobody then line = '[[col:ui_font_faded_grey_beige]]' .. w.nobody .. '[[/col]]'
             else line = st.standing.name end
-            fitLine(row.state, line)
+            -- an order's line rarely fits the column: the hourglass on its card says «at the turn's start», the whole sentence in the tooltip (panel.js)
+            local shorter = {}
+            if st.place and closing == '' and st.ordered then
+                if st.ordered.empty then shorter = {w.who .. ' ' .. w.leave}
+                else shorter = {st.ordered.name .. ': ' .. w.come, st.ordered.name .. ': в найме'} end
+            end
+            fitLine(row.state, line, shorter)
             row.hit:SetTooltipText(closing ~= '' and closing or (row.state:GetStateText() ~= line and line or ''), true)
         end
     end
@@ -700,6 +764,7 @@ function UI.make_panel(env)
             local video = make(panel, 'video', 'movie')
             size(video, vw, vh)
             at(video, 14, y + 2)
+            movieHolder(video, vw, vh)
             info.video = video
             y = y + vh + 8
         end
@@ -861,7 +926,7 @@ function UI.make_panel(env)
         end
         return {bonus = bonus,
                 reason = opt.unlocked and '' or ('Откроет постройка «' .. opt.building.name .. '»'),
-                state = option == order and ('В найме: ' .. M.crew_words(group).come .. ' в начале хода') or (option == now and M.crew_words(group).stand or '')}
+                state = option == order and ('В найме: ' .. M.crew_words(group, option).come .. ' в начале хода') or (option == now and M.crew_words(group, option).stand or '')}
     end
 
     -- The game's unit information panel of an army unit (panel.js armyInfo)
@@ -944,6 +1009,7 @@ function UI.make_panel(env)
         local video = make(tip, 'video', 'movie')
         size(video, vw, vh)
         at(video, dpad, dpad)
+        movieHolder(video, vw, vh)
         text(tip, 'tip_head', 'text_head', dpad, dpad + vh + 8, vw, 32, spec.head)
         local body = text(tip, 'tip_text', 'text_body', dpad, dpad + vh + 8 + 34, vw, 20, spec.text)
         local edge = make(tip, 'tip_edge', 'frame_edge')
@@ -1576,9 +1642,9 @@ function UI.make_panel(env)
 
     local function refreshCrewArea(c)
         local g = c.group
-        local w = M.crew_words(g)
         local st = crewState(g)
         local shown, now, order, options, standing, ordered, nobody = st.place, st.now, st.order, st.options, st.standing, st.ordered, st.nobody
+        local w = M.crew_words(g, (ordered or standing or {}).key)
         c.area:SetVisible(shown)
         if not shown then c.open = false end
         if shown and c.open then c.buildPick() end

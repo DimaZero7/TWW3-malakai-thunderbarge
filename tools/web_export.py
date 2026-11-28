@@ -272,8 +272,9 @@ def crew_data(stock, t=None, unit_pictures=None, tree=None):
                              "mount": group.get("mount"), "mount_name": group.get("mount_name"), "card_frame": group.get("card_frame"),
                              # the mod's own numbers of buildings beside the tree's effects: none since stage 5 (web/js/crew_model.mjs crewSources)
                              "boost": [],
-                             "requires": prefix + group["requires"]["building"] if group.get("requires") else None,
+                             # gram: the kind's name as a subject (m, f, n; plural when not given), the place's words agree with it (blueprint.json words.one)
                              "options": {k: {"name": (o.get("ui") or {}).get("name", k), "about": (o.get("ui") or {}).get("about", ""),
+                                             "gram": (o.get("ui") or {}).get("gram"),
                                              "hidden": bool((o.get("ui") or {}).get("hidden") or (o.get("ui") or {}).get("none")),
                                              "card": crew_ui.own_card_name(config, group_key, k), "unit_card": unit_card_of(o),
                                              # the game's unit the kind is taken from (upkeep_from): the same unit a building may open for the army

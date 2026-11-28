@@ -182,8 +182,9 @@ export class Component {
         this.hoverChild = child;
         if (child) child.SetVisible(!!this.hovered);
     }
-    // A movie component (the game's MoviePlayer): the first of the files that exists plays looped and silent; none: a placeholder text
-    async SetMovie(urls, placeholder) {
+    // A movie component (the game's MoviePlayer): the first of the files that exists plays looped and silent over the component's children (the
+    // words in its place, panel.js movieHolder, made after this call), which it hides; none: the children stay
+    async SetMovie(urls) {
         this.el.innerHTML = '';
         const have = await clips();
         for (const u of urls) {
@@ -193,13 +194,10 @@ export class Component {
             v.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
             this.el.appendChild(v);
             this.movie = u;
+            for (const c of this.children) c.SetVisible(false);
             return;
         }
         this.movie = null;
-        const p = document.createElement('div');
-        p.className = 'movie_placeholder';
-        p.textContent = placeholder;
-        this.el.appendChild(p);
     }
     // The layer of a window (web/css/page.css, the one scale of z-index): 'click' a window opened by a click, 'hover' a window shown under the mouse.
     // A window under the mouse is always over a window opened by a click, and both over the drawing and the panel.

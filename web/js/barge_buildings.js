@@ -447,10 +447,22 @@ export function makeBuildings(data, game, parts) {
     const RIFLES = {at: 'у бортов', stand: 'Стоят у бортов', come: 'встанут к бортам', came: 'встали к бортам', leave: 'сойдут с бортов', left: 'стрелки сошли с бортов',
                     nobody: 'У бортов никого', empty_name: 'пустые борта', who: 'Стрелки'};
     M.words = {};
-    M.crew_words = g => ({...RIFLES, ...(M.words[g] || {})});
+    // option: the kind the words speak of; a kind named in the singular (its gram: m, f, n) takes the place's words.one: come and stand in its
+    // number, came in its gender («Пушка барки» встала в порты, «Гарпун» встал на нос)
+    M.crew_words = (g, option) => {
+        const w = {...RIFLES, ...(M.words[g] || {})}, o = option && data.groups[g] && data.groups[g].options[option];
+        const gram = o && o.gram, one = w.one || {};
+        delete w.one;
+        if (gram) {
+            if (one.come) w.come = one.come;
+            if (one.stand) w.stand = one.stand;
+            if (one['came_' + gram]) w.came = one['came_' + gram];
+        }
+        return w;
+    };
     const nameOf = (g, o) => (o === emptyOf(g) ? M.crew_words(g).empty_name : `«${data.groups[g].options[o].name}»`);
     const sayResult = (g, r, done) => {
-        const n = nameOf(g, r.option), start = emptyOf(g), w = M.crew_words(g);
+        const n = nameOf(g, r.option), start = emptyOf(g), w = M.crew_words(g, r.option);
         if (r.kind === 'locked') return {bad: true, text: `Заперто: ${n} откроет постройка «${opener(g, r.option).name}»`};
         if (r.kind === 'poor') return {bad: true, text: `Не хватает золота на ${n}: найм ${r.hire}, есть ${r.have}`};
         if (r.kind === 'kept') return {text: r.why === 'ordered' ? (r.option === start ? 'Экипаж уже сходит в начале хода' : `${n} уже в найме`) : r.option === start ? w.nobody : `${n} уже ${w.at}`};
@@ -458,7 +470,7 @@ export function makeBuildings(data, game, parts) {
         if (r.kind === 'cancelled') return {text: done ? `Заказ на ${nameOf(g, r.option)} снят${back}` : `Снять заказ на ${nameOf(g, r.option)}${willBack}: ${w.at} остаются, кто стоит`};
         if (r.option === start) return {text: done ? `Экипаж сойдёт в начале хода${back}` : `Снять экипаж в начале хода${willBack}`};
         const instead = r.instead && r.instead !== start ? ` вместо ${nameOf(g, r.instead)}` : '';
-        return {text: done ? `В найме ${n}${instead}: списано ${r.taken}${back}, встанут в начале хода` : `Нанять ${n}${instead}: найм ${r.taken}${willBack}, встанут в начале хода`};
+        return {text: done ? `В найме ${n}${instead}: списано ${r.taken}${back}, ${w.come} в начале хода` : `Нанять ${n}${instead}: найм ${r.taken}${willBack}, ${w.come} в начале хода`};
     };
     const notes = {};           // group -> what the last click did
     M.crew_note = group => notes[group] || null;
@@ -734,7 +746,7 @@ export function makeBuildings(data, game, parts) {
             if (held) { waits = true; continue; }
             crew[g] = crewModel.turn(crew[g]);
             delete notes[g];
-            came.push(crew[g].standing === emptyOf(g) ? M.crew_words(g).left : `${nameOf(g, crew[g].standing)} ${M.crew_words(g).came}`);
+            came.push(crew[g].standing === emptyOf(g) ? M.crew_words(g).left : `${nameOf(g, crew[g].standing)} ${M.crew_words(g, crew[g].standing).came}`);
         }
         // no upkeep while the crew cannot serve (GAME: the adapter's crew_pays, Malakai on foot, the places not written; the page's game has none)
         const upkeep = crewPays() ? M.crew_upkeep() : 0;

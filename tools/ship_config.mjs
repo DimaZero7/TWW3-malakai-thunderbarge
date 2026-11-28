@@ -83,7 +83,6 @@ export function rekey(page, treeRows) {
     levels.groups = clone(levels.groups);
     for (const g of Object.values(levels.groups)) {
         g.boost = (g.boost || []).map(b => ({...b, building: k(b.building)}));
-        if (g.requires) g.requires = k(g.requires);
     }
     const parts = clone(page.parts);
     for (const p of Object.values(parts)) if (p.building && (prefix + p.building) in key) p.building = key[prefix + p.building].slice(prefix.length);
@@ -113,7 +112,7 @@ export function luaConfig({levels, parts, words, per}) {
         groups: Object.entries(levels.groups).map(([key, g]) => ({
             key, name: g.name, start: g.start, mount: g.mount || undefined, per: per[key] || undefined, words: words[key] || undefined,
             boost: (g.boost || []).map(b => ({building: b.building, spread: num(b.spread), range: num(b.range)})),
-            options: Object.entries(g.options).map(([ok, o]) => ({key: ok, name: o.name, hire: o.hire || 0, upkeep: o.upkeep || 0, hidden: !!o.hidden,
+            options: Object.entries(g.options).map(([ok, o]) => ({key: ok, name: o.name, gram: o.gram || undefined, hire: o.hire || 0, upkeep: o.upkeep || 0, hidden: !!o.hidden,
                 ammo: o.numbers ? num(o.numbers.ammo) : undefined, seats: o.numbers ? num(o.numbers.seats) : undefined,
                 men: o.unit_card ? num(o.unit_card.men) : undefined})),
         })),

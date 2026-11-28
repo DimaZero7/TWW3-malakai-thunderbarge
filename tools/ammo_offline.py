@@ -265,6 +265,20 @@ def main():
     check("each armed seat's own count (his 3, the rifleman's 1, a seat that never fired 0)", w.get("tww3_mtb_ammo.seat_shots.ap_crew_right_1") == 3
           and w.get("tww3_mtb_ammo.seat_shots.ap_crew_left_0") == 1 and w.get("tww3_mtb_ammo.seat_shots.ap_crew_left_1") == 0
           and "ap_crew_right_1=malakai:3" in w.get("tww3_mtb_ammo.seat_report()"), w.get("tww3_mtb_ammo.seat_report()"))
+    # one call, one moment (run 20261128-025605 read the groups and the seats a moment apart): each group's shots = the sum of its seats; each
+    # counted shot has its time; a projectile of a man of the unit that is not his group's own (the harpoon's throw) is kept with its record's key
+    w.run('S("deck25", 0, 0); S("harpoon_proj", 8, "harpoon_record"); S("h1", 0xc0, 0); S("h1", 0x11c, 0); S("h1", 0x20, "deck25"); S("h1", 0x90, "harpoon_proj");'
+          'table.insert(mem.mgr[0x10], "h1")')
+    w.tick()
+    snap = str(w.get("tww3_mtb_ammo.snapshot()")).split(" ## ")
+    groups_now = {g: int(n) for g, n in re.findall(r"(\w+) \w+ \d+/\d+ shots (\d+)", snap[0])}
+    by_seat = {}
+    for g, n in re.findall(r"=(\w+):(\d+)", snap[1]):
+        by_seat[g] = by_seat.get(g, 0) + int(n)
+    check("snapshot: one moment, each group's shots = the sum of its seats", len(snap) == 4 and all(by_seat.get(g, 0) == n for g, n in groups_now.items()),
+          f"groups {groups_now}, seats {by_seat}")
+    check("snapshot: every counted shot of a seat has its battle time", re.search(r"ap_crew_right_1@[\d.]+/[\d.]+/[\d.]+(\s|$)", snap[2]) is not None, snap[2])
+    check("snapshot: the unit's other projectile kept with its record's key (the harpoon's throw)", ":ap_deck:harpoon_record" in snap[3], snap[3])
     w.lua.execute('tww3_mtb_ammo.set_ammo("rifles", 0)')
     w.tick()
     check("malakai: the riflemen dry, he is not", w.get(f"mem.{his}[0x30]") is False and w.get("mem.mtb_w_rifles_stock[0x30]") is True)

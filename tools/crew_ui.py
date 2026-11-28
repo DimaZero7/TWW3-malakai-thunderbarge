@@ -288,8 +288,6 @@ def building_lines(config, t, stock, bindings):
                 text = f"Крепление: {group['mount_name']}, {len(group['seats'])} места, пока без оружия. Оружие открывают другие постройки, ставится в панели экипажа"
             elif group.get("mount"):
                 need = f"Нужны {group['mount_name']} (постройка «{name_of(mount_building[binding['group']])}»)"
-                if group.get("requires"):
-                    need += f" и {group['requires']['name']} (постройка «{name_of(prefix + group['requires']['building'])}»)"
                 text = f"Открывает в экипаже: {name} ({label}). {need}. Ставится в панели экипажа"
             elif opt.get("ability"):
                 text = f"Открывает в экипаже: {name}, стрела на носу шара и способность в бою. Ставится в панели экипажа"
@@ -359,11 +357,6 @@ def data(config, t, stock, bindings):
         order = list(bindings)
         rows.sort(key=lambda r: -1 if r["key"] == "empty" else order.index(r["building"]) if r["building"] in order else 99)
         groups[group_key] = dict(group["ui"], rows=rows, seats=len(group["seats"]))
-        if group.get("boost") and group["boost"]["steps"][0].get("effective_range"):
-            groups[group_key]["range_steps"] = [step["effective_range"] for step in group["boost"]["steps"]]
-        if group.get("requires"):
-            groups[group_key]["requires_name"] = group["requires"]["name"]
-            groups[group_key]["requires_building"] = config["buildings_prefix"] + group["requires"]["building"]
         none = group["options"].get("none")
         if none:
             groups[group_key]["none_name"] = none["ui"]["name"]

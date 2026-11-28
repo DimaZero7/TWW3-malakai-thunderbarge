@@ -9,8 +9,8 @@
 --   the bomb bays (four hatches in the keel, the bombs fall straight down): the barge over the enemy (attack_unit flies it over the target),
 --     once the standoff's guns fired or 60 battle seconds passed; back to the standoff when the bombs fell;
 --   the harpoon (an ability, «Копьё Грунгни», once a battle, 300 m): the player's click on it, which is the unit controller's
---     perform_special_ability on the nearest enemy (P.harpoon, called by the driver once the crew fired); its use is read back as
---     can_perform_special_ability true before, false after.
+--     perform_special_ability on the nearest enemy (P.harpoon, called by the driver once the crew fired); its throw is read back from the game
+--     (P.harpoon_state: the projectile that left the unit, the ability's button), not from can_perform_special_ability (true while the unit has it).
 local P = _G.mtb_places or {}
 _G.mtb_places = P
 local floor = math.floor
@@ -90,35 +90,67 @@ function P.order()
   return 'holding ' .. floor(d)
 end
 
--- the harpoon once, on the nearest enemy within max_range (its 300 m less a margin): «fired …» or «wait: …». ground: the call at the target's
--- position (the driver's second try when the unit-targeted call left the ability ready)
-function P.harpoon(max_range, ground)
+-- the harpoon once, on the nearest enemy within max_range (its 300 m less a margin): «fired …» or «wait: …». Only the unit-targeted call, as the
+-- player's click on an enemy gives it: the ability takes an enemy unit (run 20261128-025605: the ground call answered «unit '1' does not support
+-- this special ability»). can_perform_special_ability only says the unit HAS the ability (TWW3-batle-ai reverse/notes/abilities.md, 5): its
+-- answer after the call proves nothing; the throw is proved by the game's facts P.harpoon_state reads.
+function P.harpoon(max_range)
   if not P.harpoon_key then return 'wait: no harpoon in the plan' end
-  if P.harpoon_fired and not ground then return 'wait: already fired' end
+  if P.harpoon_fired then return 'wait: already fired' end
   local lord = C.lord_unit()
   local target, d = nearest()
   if not target then return 'wait: no enemy' end
   if d > max_range then return 'wait: the nearest enemy at ' .. floor(d) .. ' m' end
   local can = lord:can_perform_special_ability(P.harpoon_key)
   if not can then return 'wait: can_perform_special_ability false at ' .. floor(d) .. ' m' end
-  local ok, err
-  if ground then
-    ok, err = pcall(function() _G.mtb_crew_uc:perform_special_ability_ground(P.harpoon_key, target:position()) end)
-  else
-    ok, err = pcall(function() _G.mtb_crew_uc:perform_special_ability(P.harpoon_key, target) end)
-  end
-  if not ok then
-    local ok2, err2 = pcall(function() _G.mtb_crew_uc:perform_special_ability_ground(P.harpoon_key, target:position()) end)
-    if not ok2 then return 'wait: the call failed: ' .. tostring(err) .. ' / ' .. tostring(err2) end
-  end
+  P.harpoon_ui_before = P.harpoon_ui()
+  local ok, err = pcall(function() _G.mtb_crew_uc:perform_special_ability(P.harpoon_key, target) end)
+  if not ok then return 'wait: the call failed: ' .. tostring(err) end
   P.harpoon_fired = true
   P.harpoon_before = {can = can, d = floor(d), t = now(), target = target:type()}
-  return 'fired ' .. (ground and 'at the ground under ' or 'at ') .. target:type() .. ' ' .. floor(d) .. ' m (can before true)'
+  return 'fired at ' .. target:type() .. ' ' .. floor(d) .. ' m (can before true)'
 end
-function P.harpoon_after()
+-- the ability's button as the game's battle HUD holds it: every component whose id names the ability (its state, shown, its texts: charges,
+-- a recharge's seconds), -> a line
+function P.harpoon_ui()
+  local key = P.harpoon_key or 'spear_of_grungni'
+  local found = {}
+  local function texts(u, out, depth)
+    local ok, t = pcall(function() return u:GetStateText() end)
+    if ok and type(t) == 'string' and t ~= '' then out[#out + 1] = t end
+    if depth > 3 then return end
+    for i = 0, u:ChildCount() - 1 do texts(UIComponent(u:Find(i)), out, depth + 1) end
+  end
+  local function walk(u, depth)
+    if #found >= 4 or depth > 40 then return end
+    local id = u:Id() or ''
+    if string.find(id, key, 1) or string.find(id, 'spear_of_grungni', 1) then  -- 3 arguments: the game's string.find takes no 4th (no magic characters here)
+      local t = {}
+      texts(u, t, 0)
+      local okv, v = pcall(function() return u:Visible() end)
+      local oks, st = pcall(function() return u:CurrentState() end)
+      found[#found + 1] = id .. ' state=' .. tostring(oks and st or '?') .. ' visible=' .. tostring(okv and v) .. ' texts=' .. table.concat(t, '/')
+    end
+    for i = 0, u:ChildCount() - 1 do walk(UIComponent(u:Find(i)), depth + 1) end
+  end
+  local ok, err = pcall(function() walk(core:get_ui_root(), 0) end)
+  if not ok then return 'ui: ' .. tostring(err) end
+  return #found > 0 and table.concat(found, ' | ') or 'ui: no component names the ability (the lord not selected?)'
+end
+-- after the call: the game's facts of the throw. The projectiles that left a man of the lord's unit since the call and are not a crew group's
+-- shot (src/tww3_mtb_ammo.lua unit_shots: their records' keys), the ability's button before and now, and can_perform (it only says the unit has it)
+function P.harpoon_state()
   local lord = C.lord_unit()
-  return 'can after ' .. tostring(lord:can_perform_special_ability(P.harpoon_key)) .. ', ' .. floor(now() - ((P.harpoon_before or {}).t or now())) .. ' s after the call'
+  local t0 = (P.harpoon_before or {}).t or now()
+  local shots = {}
+  local A = tww3_mtb_ammo
+  for _, s in ipairs((A and A.unit_shots) or {}) do
+    if s.t >= t0 - 0.5 then shots[#shots + 1] = string.format('%.1f', s.t - t0) .. 's:' .. tostring(s.seat) .. ':' .. tostring(s.key) end
+  end
+  return 'unit projectiles since the call [' .. table.concat(shots, ' ') .. ']; ui before {' .. tostring(P.harpoon_ui_before) .. '} now {' .. P.harpoon_ui()
+    .. '}; can after ' .. tostring(lord:can_perform_special_ability(P.harpoon_key)) .. ', ' .. floor(now() - t0) .. ' s after the call'
 end
+P.harpoon_after = P.harpoon_state
 
 -- «done» once every wanted group counted a shot and the harpoon is out; else what is missing
 function P.done()

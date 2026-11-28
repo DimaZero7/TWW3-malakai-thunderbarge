@@ -486,36 +486,44 @@ class Session:
                         group_first[k] = {"real_s": round(time.time() - started), "near": int(m0.group(1)) if m0 else None, "shots": int(n)}
                         self.log("group fired first", k, group_first[k])
             if harpoon and not harpoon_out.get("fired") and fired_at and time.time() - fired_at >= harpoon.get("after_fire", 5):
-                # the harpoon: the unit's ability by its controller, as the player's click on it gives it, once, on the nearest enemy within its range
-                h = str(self.lua(f"return _G.mtb_places.harpoon({float(harpoon.get('max_range', 290))})", 8)["result"])
-                harpoon_out.setdefault("tries", []).append(h)
-                if h.startswith("fired"):
-                    harpoon_out["fired"] = h
-                    harpoon_out["real_s"] = round(time.time() - started)
-                    self.lua("bm:modify_battle_speed(0.1); return 1", 8)
-                    try:
-                        for name in harpoon.get("frames") or []:
-                            cam = next(c for c in SPEC["cameras"] if c["name"] == name)
-                            self.lua(f'return C.camera({cam["f"]},{cam["r"]},{cam["u"]},{cam["tf"]},{cam["tr"]},{cam["tu"]},{cam["fov"]})', 10)
-                            time.sleep(harpoon.get("settle", 0.8))
-                            self.shot(f"{label}_harpoon_{name}")
-                            for k in range(2, harpoon.get("burst", 3) + 1):
+                # the harpoon: the unit's ability by its controller, as the player's click on it gives it, once, on the nearest enemy within its range.
+                # The camera is on the balloon's nose BEFORE the call, the battle slowed (half speed: the throw takes 1-2 battle s, run 20261128-025605
+                # saw the nose empty 1-2 s after the call), then a burst from the call: <label>_harpoon_<frame>_call00.png every 0.4 s real time; the
+                # second frame after them. The facts of the throw come from the game (places_fight.lua P.harpoon_state), not from can_perform.
+                frames = harpoon.get("frames") or []
+                cams = [next(c for c in SPEC["cameras"] if c["name"] == n) for n in frames]
+                self.lua(f"bm:modify_battle_speed({harpoon.get('speed', 0.5)}); return 1", 8)
+                try:
+                    if cams:
+                        cam = cams[0]
+                        self.lua(f'return C.camera({cam["f"]},{cam["r"]},{cam["u"]},{cam["tf"]},{cam["tr"]},{cam["tu"]},{cam["fov"]})', 10)
+                        time.sleep(harpoon.get("settle", 0.8))
+                        self.shot(f"{label}_harpoon_{frames[0]}_before")
+                    h = str(self.lua(f"return _G.mtb_places.harpoon({float(harpoon.get('max_range', 290))})", 8)["result"])
+                    harpoon_out.setdefault("tries", []).append(h)
+                    if h.startswith("fired"):
+                        harpoon_out["fired"] = h
+                        harpoon_out["real_s"] = round(time.time() - started)
+                        shots = []
+                        if cams:
+                            for k in range(harpoon.get("burst", 8)):
+                                name = f"{label}_harpoon_{frames[0]}_call{k:02d}"
+                                self.shot(name)
+                                shots.append(name)
                                 time.sleep(0.4)
-                                self.shot(f"{label}_harpoon_{name}_burst{k}")
-                    finally:
-                        self.lua("bm:modify_battle_speed(3); return 1", 8)
+                        for name, cam in zip(frames[1:], cams[1:]):
+                            self.lua(f'return C.camera({cam["f"]},{cam["r"]},{cam["u"]},{cam["tf"]},{cam["tr"]},{cam["tu"]},{cam["fov"]})', 10)
+                            time.sleep(0.6)
+                            for k in range(3):
+                                self.shot(f"{label}_harpoon_{name}" + (f"_burst{k + 1}" if k else ""))
+                                time.sleep(0.4)
+                        harpoon_out["frames"] = shots
+                finally:
+                    self.lua("bm:modify_battle_speed(3); return 1", 8)
+                if harpoon_out.get("fired"):
                     time.sleep(4)
-                    harpoon_out["after"] = str(self.lua("return _G.mtb_places.harpoon_after()", 8)["result"])
-                    if "can after true" in harpoon_out["after"]:
-                        # the unit-targeted call took no effect (the ability may be aimed at the ground): once more at the target's position
-                        h2 = str(self.lua(f"return _G.mtb_places.harpoon({float(harpoon.get('max_range', 290))}, true)", 8)["result"])
-                        harpoon_out["ground"] = h2
-                        if h2.startswith("fired"):
-                            time.sleep(1.0)
-                            self.shot(f"{label}_harpoon_ground")
-                            time.sleep(3)
-                            harpoon_out["after_ground"] = str(self.lua("return _G.mtb_places.harpoon_after()", 8)["result"])
-                    self.log("harpoon", harpoon_out)
+                    harpoon_out["after"] = str(self.lua("return _G.mtb_places.harpoon_state()", 8)["result"])
+                self.log("harpoon", harpoon_out)
             if until_code:
                 u = str(self.lua(f"return {until_code}", 8)["result"])
                 stats[-1] += " until=" + u.replace(" ", "_")
@@ -615,14 +623,23 @@ class Session:
             result["group_shots"] = {watch_group: group_shots}
             result["group_fired_after"] = round(group_at - started) if group_at else None
             result["fire_frames_at"] = "the group's first shot" if frames_on and group_at else "the crew's first fire"
-        if spec.get("from_game") or spec.get("ammo_report"):
+        if spec.get("seat_report"):
+            # the groups, the seats and the seats' shot times in ONE call: one moment of the battle (run 20261128-025605 read the groups and the
+            # seats a moment apart: cupolas 7 against 6 + 2); the module of before has no snapshot: the two calls as then
+            snap = str(self.plain("if tww3_mtb_ammo.snapshot then return tostring(tww3_mtb_ammo.status) .. ' | ' .. tww3_mtb_ammo.snapshot() end "
+                                  "return tostring(tww3_mtb_ammo.status) .. ' | ' .. tww3_mtb_ammo.report() .. ' ## ' .. tww3_mtb_ammo.seat_report()", 8)["result"])
+            parts = snap.split(" ## ")
+            result["ammo_report"] = parts[0]
+            result["seat_report"] = parts[1] if len(parts) > 1 else "no seat_report"
+            result["seat_times"] = parts[2] if len(parts) > 2 else ""
+            result["unit_shots"] = parts[3] if len(parts) > 3 else ""
+            self.log("ammo", result["ammo_report"])
+            self.log("seat shots", result["seat_report"])
+        elif spec.get("from_game") or spec.get("ammo_report"):
             result["ammo_report"] = str(self.plain("return tostring(tww3_mtb_ammo.status) .. ' | ' .. tww3_mtb_ammo.report()", 8)["result"])
             self.log("ammo", result["ammo_report"])
         if spec.get("lord_after"):      # the lord's unit after the fight, as at deployment (tools/tests/crew_hire_session.py L: alive, commanding, abilities)
             (self.dir / f"read_{label}_after.txt").write_text(str(self.plain((TESTS / "battle_read.lua").read_text(encoding="utf-8"), 15)["result"]), encoding="utf-8")
-        if spec.get("seat_report"):     # every armed seat's own shots (src/tww3_mtb_ammo.lua seat_report: «seat=group:N ...»)
-            result["seat_report"] = str(self.plain("return tww3_mtb_ammo.seat_report and tww3_mtb_ammo.seat_report() or 'no seat_report'", 8)["result"])
-            self.log("seat shots", result["seat_report"])
         if spec.get("fight_cam"):
             # the camera was left where the deployment's last picture put it while the barge flew on (run 20261115-065150: only fog): aimed at
             # the barge where it is now

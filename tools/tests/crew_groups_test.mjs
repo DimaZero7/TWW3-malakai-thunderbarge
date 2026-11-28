@@ -83,7 +83,9 @@ const opt = (g, k) => data.groups[g].options[k];
     game.end_turn();
     ledger -= opt('cannons', second.cannons).upkeep + opt('bombs', first.bombs).upkeep + opt('cupolas', first.cupolas).upkeep;
     check('after the turn every group stands', M.crew('cannons') === second.cannons && M.crew('bombs') === first.bombs && M.crew('cupolas') === first.cupolas); same('turn');
-    check('the turn\'s news speaks of the ports', /встали в порты/.test(M.message() || ''), M.message());
+    // the kind's own verb: «Пулемёт» встал, «Пушка барки» встала, «Органное орудие» встало, «Огненные снаряды» встали (data/crew_options.json ui.gram)
+    const gun = opt('cannons', second.cannons), verb = {m: 'встал', f: 'встала', n: 'встало'}[gun.gram] || 'встали';
+    check('the turn\'s news speaks of the ports, the verb in the kind\'s number and gender', (M.message() || '').includes(`«${gun.name}» ${verb} в порты`), M.message());
     check('a change of kind: the old stands until the turn', M.set_crew('bombs', second.bombs).kind === 'ordered' && M.crew('bombs') === first.bombs); ledger -= opt('bombs', second.bombs).hire; same('bombs changed');
     check('taking the cannons off is free', M.set_crew('cannons', data.groups.cannons.mount).kind === 'ordered'); same('cannons off');
     game.end_turn(); ledger -= opt('bombs', second.bombs).upkeep + opt('cupolas', first.cupolas).upkeep;

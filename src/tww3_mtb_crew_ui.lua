@@ -290,11 +290,7 @@ local function refresh()
     for i, view in ipairs(ui.rows) do
         local row = spec.rows[i]
         if row then
-            local row_needs = needs
-            if not row_needs and spec.requires_name and row.key ~= 'empty' and not c.requires_ok(M.selected) then
-                row_needs = spec.requires_name .. ' (постройка «' .. building_name(spec.requires_building) .. '»)'
-            end
-            fill_row(view, row, choice[M.selected] == row.key, open[M.selected], order, changed, row_needs)
+            fill_row(view, row, choice[M.selected] == row.key, open[M.selected], order, changed, needs)
         else
             view.button:SetVisible(false)
         end

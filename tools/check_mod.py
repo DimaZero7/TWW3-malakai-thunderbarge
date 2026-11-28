@@ -419,7 +419,6 @@ def main(argv=None):
             if not ui.get("hidden") and not ui.get("none") and key != spec.get("always") and key != "empty" and (group, key) not in bound:
                 fail(f"{group}/{key}: no building opens it")
     for seat_group in CONFIG["groups"].values():
-        boost = seat_group.get("boost")
         for key, opt in seat_group["options"].items():
             if opt.get("disabled") or opt.get("empty") or opt.get("ability"):
                 continue

@@ -47,6 +47,30 @@ SEP = chr(92)
 FOLDER = f"script{SEP}campaign{SEP}tww3_mtb{SEP}"
 UI_FOLDER = f"ui{SEP}tww3_mtb{SEP}"
 POS = ("x", "y", "w", "h")
+TAG_RE = re.compile(r"\[\[[^\]]*\]\]")
+DECIMALS_RE = re.compile(r"\d[.,]\d\d")
+
+
+def drawn_problems(rows, who):
+    """What a player would see broken in the drawn rows, page or Lua: a colour tag cut or left open (run 20261128-025605: «[[col…»), a stat's value
+    with more than one decimal («9,899…»), a clip's dark plate with nothing on it (the unit windows' empty black box of that run). -> [text]"""
+    out = []
+    by_path = {r["path"]: r for r in rows}
+    for r in rows:
+        for f in ("text", "tooltip"):
+            s = r.get(f)
+            if not isinstance(s, str) or not s:
+                continue
+            opened, closed = len(re.findall(r"\[\[col:", s)), s.count("[[/col]]")
+            if "[[" in TAG_RE.sub("", s) or "]]" in TAG_RE.sub("", s) or opened != closed:
+                out.append(f"tag: {who}: {r['path']} {f}: {s!r}")
+        if r.get("id", "").startswith("value_") and isinstance(r.get("text"), str) and DECIMALS_RE.search(TAG_RE.sub("", r["text"])):
+            out.append(f"decimals: {who}: {r['path']}: {r['text']!r}")
+        if r.get("layout") == "movie" and r.get("visible"):
+            holder = by_path.get(r["path"] + "/holder")
+            if not holder or not holder.get("visible") or not holder.get("text"):
+                out.append(f"movie: {who}: {r['path']}: the clip's plate has no words on it")
+    return out
 EXACT = ("layout", "visible", "text", "state", "image", "colour", "shader", "opacity", "tooltip", "glow", "layer", "interactive", "blank", "image_opacity")
 NEAR = ("text_size", "scale")
 
@@ -452,6 +476,7 @@ def main(argv=None):
                 diffs, fields = compare(page, mine, partial=mode == "lazy")
                 for k in dict.fromkeys(out["unmeasured"] or []):
                     diffs.append(f"a text the page never measured: {k}")
+            diffs += drawn_problems(out["rows"], f"the Lua ({mode})") + (drawn_problems(d["components"], "the page") if mode == "page" else [])
             engine = [f"{e['kind']}: {e['path']}: {e['text']}" for e in (out["engine"] or []) + (out.get("colours") or [])]
             windows = [f"{e['kind']}: {e['path']}: {e['text']}" for e in (out["windows"] or []) + (out.get("scenarios") or [])]
             state_diffs += len(diffs) + len(engine) + len(windows)
@@ -666,6 +691,48 @@ def main(argv=None):
         except lupa51.LuaError as e:
             total_diffs += 1
             print(f"the screen failed: {e}")
+    # ---- a line cut to its box keeps its colour tags whole; a stat of the game's float32 is drawn with one decimal ----
+    if not args.only:
+        units = lua.eval("""function(UI)
+            local c = {w = 100, state = '', tip = ''}
+            function c:SetStateText(s) self.state = s end
+            function c:SetTooltipText(s) self.tip = s end
+            function c:GetStateText() return self.state end
+            function c:Width() return self.w end
+            -- a character's width 8 (tags are not drawn: the game's TextDimensions measures what it draws)
+            function c:TextDimensions()
+                local s = string.gsub(self.state, '%[%[[^%]]*%]%]', '')
+                local n = 0
+                for _ in string.gmatch(s, '[%z\\1-\\127\\194-\\244][\\128-\\191]*') do n = n + 1 end
+                return n * 8, 20
+            end
+            local out = {}
+            local function try(value, shorter)
+                UI.fit_line(c, value, shorter)
+                out[#out + 1] = {value = value, state = c.state, tip = c.tip}
+            end
+            try('[[col:ui_font_faded_grey_beige]]Откроет «Упрощенный наружный грузовой люк»[[/col]]')
+            try('[[col:ui_font_faded_grey_beige]]Пусто[[/col]]')
+            try('Пушка барки: встанет в порты в начале хода', {'Пушка барки: встанет в порты', 'Пушка барки: в найме'})
+            try('Огненные снаряды: встанут в порты в начале хода', {'Огненные снаряды: встанут в порты', 'Огненные снаряды: в найме'})
+            out.nums = {UI.num(9.8999996185302734375), UI.num(5.1999998092651367), UI.num(12), UI.num(143), UI.num(0.05)}
+            return out
+        end""")
+        r = py(units(UI))
+        bad = []
+        for t in [x for k, x in sorted(r.items()) if k != "nums"]:
+            s = t["state"]
+            seen = TAG_RE.sub("", s)
+            if "[[" in seen or len(re.findall(r"\[\[col:", s)) != s.count("[[/col]]") or len(seen) * 8 > 100:
+                bad.append(f"fit_line {t['value']!r} -> {s!r}")
+            if s != t["value"] and t["tip"] != t["value"]:
+                bad.append(f"fit_line {t['value']!r}: shown {s!r}, the tooltip {t['tip']!r} is not the whole line")
+        if r["nums"] != ["9,9", "5,2", "12", "143", "0,1"]:
+            bad.append(f"num of float32 values: {r['nums']}")
+        cases = {t["value"]: t["state"] for k, t in r.items() if k != "nums"}
+        total_diffs += len(bad)
+        show(f"cut lines and numbers (src/tww3_mtb_ship_ui.lua fit_line, num): {len(bad)} problems; " + "; ".join(f"{v!r}" for v in cases.values()), bad)
+
     if opened:
         made = max(o[0] for o in opened)
         print(f"opening: at most {made} components, {max(o[1] for o in opened) / max(1, made):.1f} calls each into the game's UIComponent "

@@ -47,6 +47,13 @@ const CAMPAIGNS = {
             steps: [['points', 6], ['build', 'airship_hull_3'], ['build', 'beer_hall_1'], ['build', 'infantry_workshop_1'], ['build', 'crew_weapons_1'], ['build', 'mtb_nest_1'],
                     ['build', 'engineering_workshop_1'], ['gold', 3000], ['crew', 'rifles', 'quarrellers'], ['order', 'support_radius_1'], ['end_turn'],
                     ['order', 'cargo_hold_1'], ['gold', 1200]]},
+    // the session crew_places of 28.11 (run 20261128-025605): the guns, the bombs, the grenades and the harpoon ordered at once, the riflemen's place
+    // still closed: the rows beside the tree in the shorter wording (the whole sentence in the tooltip), the clip's place of a unit window
+    ordered: {about: 'the ports, the hatches, the nests and the harpoon stand; the gun of the barge, the bombs, the grenades and the harpoon ordered for the turn',
+              steps: [['points', 50], ['gold', 90000], ['build', 'mtb_guns_2'], ['build', 'mtb_hatches_1'], ['build', 'mtb_nest_1'], ['build', 'tree_n5'],
+                      ['build', 'mtb_harpoon_1'], ['crew', 'cannons', 'stock'], ['crew', 'bombs', 'stock'], ['crew', 'cupolas', 'stock'], ['crew', 'harpoon', 'on']]},
+    // the same, the turn ended: the report says who came, each kind in its own number and gender («Пушка барки» встала, «Гарпун» встал)
+    came: {about: 'ordered, the turn ended: the four kinds came aboard', steps: 'ordered', more: [['end_turn']]},
     full: {about: 'every building of the tree stands, a crew at every place, Malakai on the right side',
            steps: [['build_all'], ['gold', 20000], ['crew', 'rifles', 'thunderers'], ['crew', 'cannons', 'organ'], ['crew', 'bombs', 'fire'], ['crew', 'cupolas', 'axes'],
                    ['crew', 'harpoon', 'on'], ['end_turn'], ['side', 'right']]},
@@ -83,6 +90,9 @@ const STATES = [
     // stage 4: the crew's choice without memreader Plus: the foot line and the cards' panels say why nothing can be hired
     ['fixed_ship_pick', 'fixed', [['click', 'mtb_tab_ship'], ['click', 'mtb_crew_area_rifles']]],
     ['fixed_ship_pick_unit', 'fixed', [['click', 'mtb_tab_ship'], ['click', 'mtb_crew_area_rifles'], ['hover', 'mtb_crew_card_pick_rifles:pirates']]],
+    ['ordered_tree', 'ordered', []],
+    ['ordered_ship_pick_unit', 'ordered', [['click', 'mtb_tab_ship'], ['click', 'mtb_crew_area_cupolas'], ['hover', 'mtb_crew_card_pick_cupolas:stock']]],
+    ['came_tree', 'came', []],
     ['full_tree', 'full', []],
     // a player scrolls a slot into the tree's window before the mouse is on it (show: the tree moved as a click on the slot moves it, pan.show)
     ['full_tree_info', 'full', [['show', {slot: 'mtb_guns_3'}], ['hover', {slot: 'mtb_guns_3'}]]],

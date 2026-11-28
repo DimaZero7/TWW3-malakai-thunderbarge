@@ -593,6 +593,33 @@
     }
    ]
   },
+  "place_rifles_right": {
+   "seat": "ap_crew_right_2",
+   "across": "ap_crew_left_2",
+   "aft": "ap_crew_right_3",
+   "fwd": "ap_crew_right_1",
+   "look": {
+    "f": 0,
+    "o": 0,
+    "u": 1.0
+   },
+   "candidates": [
+    {
+     "c": "far_out",
+     "f": -2.0,
+     "o": 12.0,
+     "u": 3.5,
+     "fov": 9
+    },
+    {
+     "c": "far_fwd",
+     "f": 2.0,
+     "o": 12.0,
+     "u": 3.5,
+     "fov": 9
+    }
+   ]
+  },
   "place_cannon_left": {
    "seat": "ap_cannon_left",
    "look": {

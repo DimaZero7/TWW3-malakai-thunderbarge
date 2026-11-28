@@ -251,7 +251,15 @@
       "left": "орудия ушли из портов",
       "nobody": "Порты пусты",
       "empty_name": "пустые порты",
-      "who": "Орудия"
+      "who": "Орудия",
+      "one": {
+       "_about": "a kind named in the singular (data/crew_options.json ui.gram m, f, n): come and stand in its number, came in its gender",
+       "come": "встанет в порты",
+       "stand": "Стоит в портах",
+       "came_m": "встал в порты",
+       "came_f": "встала в порты",
+       "came_n": "встало в порты"
+      }
      },
      "per": "на ствол"
     },

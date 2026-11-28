@@ -735,10 +735,20 @@ function Ship.make(config, game, crewModel)
                     nobody = 'У бортов никого', empty_name = 'пустые борта', who = 'Стрелки'}
     M.words = {}
     for _, g in ipairs(config.groups) do if g.words then M.words[g.key] = g.words end end
-    function M.crew_words(g)
+    -- option: the kind the words speak of; a kind named in the singular (its gram: m, f, n) takes the place's words.one (barge_buildings.js)
+    function M.crew_words(g, option)
         local out = {}
         for k, v in pairs(RIFLES) do out[k] = v end
         for k, v in pairs(M.words[g] or {}) do out[k] = v end
+        local one = out.one or {}
+        out.one = nil
+        local o = option and groups[g] and groups[g].options[option]
+        local gram = o and o.gram
+        if gram then
+            if one.come then out.come = one.come end
+            if one.stand then out.stand = one.stand end
+            if one['came_' .. gram] then out.came = one['came_' .. gram] end
+        end
         return out
     end
     local function nameOf(g, o)
@@ -746,7 +756,7 @@ function Ship.make(config, game, crewModel)
         return '«' .. groups[g].options[o].name .. '»'
     end
     local function sayResult(g, r, done)
-        local n, start, w = nameOf(g, r.option), emptyOf(g), M.crew_words(g)
+        local n, start, w = nameOf(g, r.option), emptyOf(g), M.crew_words(g, r.option)
         if r.kind == 'locked' then return {bad = true, text = 'Заперто: ' .. n .. ' откроет постройка «' .. opener(g, r.option).name .. '»'} end
         if r.kind == 'poor' then return {bad = true, text = 'Не хватает золота на ' .. n .. ': найм ' .. num(r.hire) .. ', есть ' .. num(r.have)} end
         if r.kind == 'kept' then
@@ -767,8 +777,8 @@ function Ship.make(config, game, crewModel)
         end
         local instead = ''
         if r.instead and r.instead ~= start then instead = ' вместо ' .. nameOf(g, r.instead) end
-        if done then return {text = 'В найме ' .. n .. instead .. ': списано ' .. num(r.taken) .. back .. ', встанут в начале хода'} end
-        return {text = 'Нанять ' .. n .. instead .. ': найм ' .. num(r.taken) .. willBack .. ', встанут в начале хода'}
+        if done then return {text = 'В найме ' .. n .. instead .. ': списано ' .. num(r.taken) .. back .. ', ' .. w.come .. ' в начале хода'} end
+        return {text = 'Нанять ' .. n .. instead .. ': найм ' .. num(r.taken) .. willBack .. ', ' .. w.come .. ' в начале хода'}
     end
     local notes = {}
     function M.crew_note(group) return notes[group] end
@@ -1151,7 +1161,7 @@ function Ship.make(config, game, crewModel)
                 crew[g] = crewModel.turn(crew[g])
                 notes[g] = nil
                 if crew[g].standing == emptyOf(g) then push(came, M.crew_words(g).left)
-                else push(came, nameOf(g, crew[g].standing) .. ' ' .. M.crew_words(g).came) end
+                else push(came, nameOf(g, crew[g].standing) .. ' ' .. M.crew_words(g, crew[g].standing).came) end
             end
         end
         -- no upkeep while the crew cannot serve (Malakai on foot, the places not written: the adapter's crew_pays; the page's game has none)
